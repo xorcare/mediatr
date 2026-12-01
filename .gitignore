@@ -1,0 +1,4 @@
+coverage.out
+/.ansible
+/.ansible-lint
+/ansible.cfg

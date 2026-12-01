@@ -1,0 +1,74 @@
+---
+name: Go
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.4
+
+      - name: Check that all packages are compiling
+        run: make build
+
+      - name: Run all test
+        run: make test
+
+      - name: Add coverage to job summary
+        run: |
+          echo "### Test coverage" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          make coverage >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  # Check actuality of go.mod and go.sum
+  #
+  # See https://xorcare.ru/s/8dd13
+  check-go-modules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.4
+
+      - name: Check actuality of go.mod and go.sum
+        run: |
+          go mod tidy
+          git diff --exit-code && exit 0 || true
+          echo '######################################################################'
+          echo
+          echo "ERROR: go.mod or go.sum is different from the committed version"
+          echo "Try using 'go mod tidy' to fix the go.mod and go.sum files"
+          echo "Also, don't forget to commit and push changes"
+          echo
+          echo '######################################################################'
+          exit 1
+
+  golangci:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.4
+      - name: golangci-lint (root)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0

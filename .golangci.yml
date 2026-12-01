@@ -1,0 +1,69 @@
+---
+version: "2"
+linters:
+  default: none
+  enable:
+    - copyloopvar
+    - errcheck
+    - errorlint
+    - godot
+    - goheader
+    - gosec
+    - govet
+    - ineffassign
+    - lll
+    - misspell
+    - modernize
+    - nolintlint
+    - predeclared
+    - staticcheck
+    - testableexamples
+    - thelper
+    - unused
+    - whitespace
+    - wsl_v5
+  settings:
+    goheader:
+      values:
+        const:
+          year: "2026"
+      # `|-` strips the trailing newline: goheader compares the template with
+      # the trimmed comment text, so a trailing "\n" makes it fail on every file.
+      template: |-
+        Copyright (c) {{ year }} Vasiliy Vasilyuk
+
+        Use of this source code is governed by an MIT-style
+        license that can be found in the LICENSE file.
+    lll:
+      line-length: 100
+    wsl_v5:
+      allow-first-in-block: true
+      allow-whole-block: false
+      branch-max-lines: 1
+    unused:
+      field-writes-are-uses: false
+      post-statements-are-reads: true
+      exported-fields-are-used: false
+      local-variables-are-used: false
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+formatters:
+  enable:
+    - gci
+    - gofmt
+    - gofumpt
+    - goimports
+    - golines
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - localmodule
+  exclusions:
+    generated: lax

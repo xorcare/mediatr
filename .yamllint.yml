@@ -1,0 +1,37 @@
+---
+# The rules mirror .editorconfig: the [*] and [{*.yaml,*.yml}] sections.
+extends: default
+
+rules:
+  # .editorconfig: indent_size = 2; ij_yaml_indent_sequence_value = true —
+  # sequence items are indented relative to the key.
+  indentation:
+    spaces: 2
+    indent-sequences: true
+
+  # .editorconfig: max_line_length = 100 (the last ij_visual_guides guide).
+  line-length:
+    max: 100
+
+  # .editorconfig: ij_yaml_spaces_within_braces = false — the IDE inserts 0 spaces;
+  # ansible-lint requires a maximum of 1, and zero is not forbidden, so no conflict.
+  braces:
+    max-spaces-inside: 1
+
+  # .editorconfig: ij_yaml_spaces_within_brackets = false.
+  brackets:
+    max-spaces-inside: 0
+
+  # Values required by ansible-lint: without them it disables the --fix mode.
+  comments:
+    min-spaces-from-content: 1
+
+  comments-indentation: false
+
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true
+
+  # GitHub Actions: on is a trigger name, not a boolean value; warn → ignore.
+  truthy:
+    check-keys: false

@@ -1,0 +1,31 @@
+---
+name: markdownlint
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**.md"
+      - "**.markdown"
+  pull_request:
+    branches: [main]
+    paths:
+      - "**.md"
+      - "**.markdown"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lint:
+    name: markdownlint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The globs and the config file match make lint-md so that CI lints
+      # exactly the same set of files.
+      - name: markdownlint
+        uses: DavidAnson/markdownlint-cli2-action@36744e48c825cb8d549f6353f8837505de1922c7 # v25.1.0
+        with:
+          config: ".markdownlint.yml"
+          globs: "*.md"

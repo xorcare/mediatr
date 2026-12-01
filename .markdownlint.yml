@@ -1,0 +1,8 @@
+---
+# Fenced Go code follows gofmt: hard tabs stay, don't flag them.
+MD010:
+  code_blocks: false
+
+# The line limit mirrors .editorconfig: 100, not the default 80.
+MD013:
+  line_length: 100

@@ -1,0 +1,38 @@
+---
+name: Lint for commit messages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  commitlint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Validate current commit (push)
+        if: github.event_name == 'push'
+        run: |
+          npx -y \
+            -p @commitlint/cli@21.3.0 \
+            -p @commitlint/config-conventional@21.3.0 \
+            commitlint --last --verbose
+
+      - name: Validate PR commits
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: >
+          npx -y
+          -p @commitlint/cli@21.3.0
+          -p @commitlint/config-conventional@21.3.0
+          commitlint --from "$BASE_SHA" --to "$HEAD_SHA" --verbose
