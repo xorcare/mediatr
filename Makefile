@@ -2,7 +2,7 @@
 
 COVER_FILE ?= coverage.out
 
-MODULES := .
+MODULES := . modules/medrecover
 
 .PHONY: build
 build: ## Build a command to quickly check compiles.

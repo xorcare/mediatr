@@ -22,7 +22,8 @@
 //     a notification is immutable and middleware uses it only as context;
 //   - wrappers around an existing mediator — WithDecorator; the first registered
 //     wrapper is the outermost one;
-//   - WithOptions groups options into one — the assembly point for module options;
+//   - WithOptions groups options into one — the assembly point for modules
+//     (medrecover.With and similar register all their wrappers with a single call);
 //   - context.Context is passed as is to every handler, interceptor, and middleware.
 //
 // Streaming requests are not supported.
@@ -415,7 +416,13 @@ func (f optionFunc) apply(o *options) error { return f(o) }
 
 // WithOptions groups options into one: they are applied in the order given, and the
 // first error stops application. It is intended for modules that collect all their
-// wrappers into a single option.
+// wrappers into a single option — for example, medrecover.With registers the request
+// interceptor, notification middleware, and a mediator wrapper with one call.
+//
+//	mtr, err := mediatr.New(
+//	    medrecover.With(),
+//	    ...,
+//	)
 func WithOptions(opts ...Option) Option {
 	return optionFunc(func(o *options) error {
 		for _, opt := range opts {
