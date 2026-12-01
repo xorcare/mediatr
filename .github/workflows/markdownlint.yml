@@ -25,7 +25,7 @@ jobs:
       # The globs and the config file match make lint-md so that CI lints
       # exactly the same set of files.
       - name: markdownlint
-        uses: DavidAnson/markdownlint-cli2-action@36744e48c825cb8d549f6353f8837505de1922c7 # v25.1.0
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
         with:
           config: ".markdownlint.yml"
           globs: "*.md"
