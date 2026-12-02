@@ -518,50 +518,57 @@ func TestMediator_Publish(t *testing.T) {
 	})
 
 	t.Run("ignores nil events", func(t *testing.T) {
-		// Given
+		// Given — one live subscriber.
 		created := &stubNotificationHandler{name: "created"}
 
 		mtr, err := New(WithNotificationHandler(created))
 		mustNoError(t, err)
 
-		// When & Then — nil does not cause a panic.
-		mustNoError(t, mtr.Publish(context.Background(), nil, orderNotification{OrderID: 3}))
+		// When — a publish carries a nil event among the real ones.
+		err = mtr.Publish(context.Background(), nil, orderNotification{OrderID: 3})
 
+		// Then — the nil causes no panic, and the real event is delivered.
+		mustNoError(t, err)
 		mustLen(t, created.calls, 1)
 	})
 }
 
 func TestNew(t *testing.T) {
 	t.Run("rejects nil handlers", func(t *testing.T) {
-		// Given & When & Then
-		_, err := New(WithRequestHandler[pingRequest, string](nil))
-		mustErrorIs(t, err, ErrNilHandler)
+		// Given — nil instead of a handler is the whole input.
 
-		_, err = New(WithRequestFunc[pingRequest, string](nil))
-		mustErrorIs(t, err, ErrNilHandler)
+		// When — every registration option receives its nil.
+		_, errHandler := New(WithRequestHandler[pingRequest, string](nil))
+		_, errFunc := New(WithRequestFunc[pingRequest, string](nil))
+		_, errNotification := New(WithNotificationHandler[orderNotification](nil))
+		_, errNotificationFunc := New(WithNotificationFunc[orderNotification](nil))
 
-		_, err = New(WithNotificationHandler[orderNotification](nil))
-		mustErrorIs(t, err, ErrNilHandler)
-
-		_, err = New(WithNotificationFunc[orderNotification](nil))
-		mustErrorIs(t, err, ErrNilHandler)
+		// Then — every option reports ErrNilHandler.
+		mustErrorIs(t, errHandler, ErrNilHandler)
+		mustErrorIs(t, errFunc, ErrNilHandler)
+		mustErrorIs(t, errNotification, ErrNilHandler)
+		mustErrorIs(t, errNotificationFunc, ErrNilHandler)
 	})
 
 	t.Run("rejects nil interceptor and middleware", func(t *testing.T) {
-		// Given & When & Then
-		_, err := New(WithInterceptor(nil))
-		mustErrorIs(t, err, ErrNilInterceptor)
+		// Given — nil instead of a pipeline stage is the whole input.
 
-		_, err = New(WithMiddleware(nil))
-		mustErrorIs(t, err, ErrNilMiddleware)
+		// When — each pipeline option receives its nil.
+		_, errInterceptor := New(WithInterceptor(nil))
+		_, errMiddleware := New(WithMiddleware(nil))
+
+		// Then — each option reports its sentinel.
+		mustErrorIs(t, errInterceptor, ErrNilInterceptor)
+		mustErrorIs(t, errMiddleware, ErrNilMiddleware)
 	})
 
 	t.Run("rejects duplicate request handler", func(t *testing.T) {
-		// Given & When — two handlers for one request type.
-		_, err := New(
-			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "first"}),
-			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "second"}),
-		)
+		// Given — two handlers for one request type.
+		first := WithRequestHandler[pingRequest, string](&stubPingHandler{res: "first"})
+		second := WithRequestHandler[pingRequest, string](&stubPingHandler{res: "second"})
+
+		// When
+		_, err := New(first, second)
 
 		// Then — the error names the option and points at the second call.
 		mustErrorIs(t, err, ErrDuplicateHandler)
@@ -570,12 +577,13 @@ func TestNew(t *testing.T) {
 	})
 
 	t.Run("rejects duplicate registered by different options", func(t *testing.T) {
-		// Given & When — two handlers for one request type registered
-		// by different options: the key is the request type, the registration method does not matter.
-		_, err := New(
-			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "first"}),
-			WithRequestFunc[pingRequest, string]((&stubPingHandler{res: "second"}).Handle),
-		)
+		// Given — two handlers for one request type registered by different
+		// options: the key is the request type, the method of registration does not matter.
+		byHandler := WithRequestHandler[pingRequest, string](&stubPingHandler{res: "first"})
+		byFunc := WithRequestFunc[pingRequest, string]((&stubPingHandler{res: "second"}).Handle)
+
+		// When
+		_, err := New(byHandler, byFunc)
 
 		// Then — the duplicate option is named.
 		mustErrorIs(t, err, ErrDuplicateHandler)
@@ -583,8 +591,11 @@ func TestNew(t *testing.T) {
 	})
 
 	t.Run("includes option creation site in error", func(t *testing.T) {
-		// Given & When — a nil handler passed to an option.
-		_, err := New(WithRequestHandler[pingRequest, string](nil))
+		// Given — a nil handler passed to an option.
+		option := WithRequestHandler[pingRequest, string](nil)
+
+		// When
+		_, err := New(option)
 
 		// Then — the error text contains the option name and its creation site.
 		mustErrorIs(t, err, ErrNilHandler)
@@ -593,7 +604,7 @@ func TestNew(t *testing.T) {
 	})
 
 	t.Run("keeps first handler working after duplicate rejected", func(t *testing.T) {
-		// Given
+		// Given — the duplicate registration is rejected and yields no mediator.
 		mtr, err := New(
 			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "first"}),
 			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "second"}),
@@ -601,10 +612,11 @@ func TestNew(t *testing.T) {
 		mustErrorIs(t, err, ErrDuplicateHandler)
 		mustNil(t, mtr)
 
-		// When & Then — a working mediator with a single handler.
+		// When — the same wiring without the duplicate.
 		mtr, err = New(WithRequestHandler[pingRequest, string](&stubPingHandler{res: "first"}))
 		mustNoError(t, err)
 
+		// Then — the first handler dispatches.
 		res, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 		mustNoError(t, err)
 		mustEqual(t, "first", res)
@@ -613,12 +625,15 @@ func TestNew(t *testing.T) {
 
 func TestMediator_Nil(t *testing.T) {
 	t.Run("functions reject nil mediator", func(t *testing.T) {
-		// Given & When & Then
-		_, err := Send[pingRequest, string](context.Background(), nil, pingRequest{})
-		mustErrorIs(t, err, ErrNilMediator)
+		// Given — a nil Mediator interface.
 
-		err = Publish[orderNotification](context.Background(), nil, orderNotification{})
-		mustErrorIs(t, err, ErrNilMediator)
+		// When — both package functions receive it.
+		_, errSend := Send[pingRequest, string](context.Background(), nil, pingRequest{})
+		errPublish := Publish[orderNotification](context.Background(), nil, orderNotification{})
+
+		// Then — both report the sentinel.
+		mustErrorIs(t, errSend, ErrNilMediator)
+		mustErrorIs(t, errPublish, ErrNilMediator)
 	})
 }
 
@@ -793,12 +808,13 @@ func TestWithOptions(t *testing.T) {
 	})
 
 	t.Run("propagates first sub-option error with its call site", func(t *testing.T) {
-		// Given & When — a failing option inside the group.
-		_, err := New(
-			WithOptions(
-				WithRequestHandler[pingRequest, string](nil),
-			),
+		// Given — a failing option inside the group.
+		group := WithOptions(
+			WithRequestHandler[pingRequest, string](nil),
 		)
+
+		// When
+		_, err := New(group)
 
 		// Then — the error surfaces with the creation site of the failing option, not of the group.
 		mustErrorIs(t, err, ErrNilHandler)
@@ -806,9 +822,16 @@ func TestWithOptions(t *testing.T) {
 	})
 
 	t.Run("empty group is a no-op", func(t *testing.T) {
-		// Given & When & Then
-		_, err := New(WithOptions())
+		// Given — an option group without sub-options.
+		group := WithOptions()
+
+		// When
+		mtr, err := New(group)
+
+		// Then — the empty group assembles a mediator without a single registration.
 		mustNoError(t, err)
+		_, err = Send[pingRequest, string](context.Background(), mtr, pingRequest{})
+		mustErrorIs(t, err, ErrHandlerNotFound)
 	})
 }
 
