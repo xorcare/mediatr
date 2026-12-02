@@ -29,8 +29,9 @@
 // Streaming requests are not supported.
 //
 // There is no global state: the handler registry lives inside a Mediator value
-// (an interface, see New). The mediator is immutable after construction — all
-// registrations happen through New options, so concurrent use requires no locks.
+// (an interface, see New and Proxy). The mediator is immutable after its assembly —
+// the registrations happen through New options or Proxy.Assemble, so concurrent
+// dispatch requires no locks.
 //
 // # Limitations of the Go type system
 //
@@ -85,6 +86,8 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"sync"
+	"sync/atomic"
 )
 
 // Errors returned by the public API of the package. Check with errors.Is.
@@ -111,6 +114,15 @@ var (
 
 	// ErrNilMediator is returned when the Mediator (interface) is nil.
 	ErrNilMediator = errors.New("mediatr: nil mediator")
+
+	// ErrAssemblyFailed is returned when a proxy whose single assembly failed is
+	// dispatched: the wait of every dispatch settles with it, wrapping the
+	// assembly error.
+	ErrAssemblyFailed = errors.New("mediatr: the proxy assembly failed")
+
+	// ErrAlreadyAssembled is returned when a proxy that has been assembled already
+	// is assembled again.
+	ErrAlreadyAssembled = errors.New("mediatr: mediator is already assembled")
 )
 
 type (
@@ -190,8 +202,9 @@ func (f NotificationHandlerFunc[TNotification]) Handle(
 }
 
 // Mediator is a mediator: request dispatch and notification publishing. It is created
-// through New, which returns this interface; the implementation is unexported. It is
-// immutable after construction, so concurrent use is safe without locks.
+// through New or Proxy.Assemble, both returning this interface; the assembled
+// implementation is unexported, and Proxy forwards to it. After its assembly the
+// mediator is immutable, so concurrent use is safe without locks.
 //
 // The interface methods operate on type-erased values (after generic type erasure).
 // The type-safe wrappers over them are package-level functions: Send and Publish;
@@ -218,8 +231,8 @@ type (
 	erasedNotificationHandler = func(ctx context.Context, notification any) error
 )
 
-// mediator is the Mediator implementation. It is created through New and never
-// modified afterwards.
+// mediator is the Mediator implementation. It is created through New or
+// Proxy.Assemble and never modified after its assembly.
 type mediator struct {
 	requestHandlers      map[reflect.Type]erasedRequestHandler
 	notificationHandlers map[reflect.Type][]erasedNotificationHandler
@@ -232,6 +245,13 @@ type mediator struct {
 // and is returned here; a duplicate request type registration yields ErrDuplicateHandler.
 // All of this happens before the first message is sent.
 func New(opts ...Option) (Mediator, error) {
+	return (&mediator{}).assemble(opts)
+}
+
+// assemble applies the options to the mediator: it fills the handler maps, installs
+// the pipelines, and wraps the whole-mediator decorators around the result. It is the
+// single assembly path shared by New and Proxy.Assemble.
+func (med *mediator) assemble(opts []Option) (Mediator, error) {
 	var o options
 
 	for _, opt := range opts {
@@ -240,18 +260,16 @@ func New(opts ...Option) (Mediator, error) {
 		}
 	}
 
-	med := &mediator{
-		requestHandlers: make(
-			map[reflect.Type]erasedRequestHandler,
-			len(o.requests),
-		),
-		notificationHandlers: make(
-			map[reflect.Type][]erasedNotificationHandler,
-			len(o.notifications),
-		),
-		interceptors: o.interceptors,
-		middlewares:  o.middlewares,
-	}
+	med.requestHandlers = make(
+		map[reflect.Type]erasedRequestHandler,
+		len(o.requests),
+	)
+	med.notificationHandlers = make(
+		map[reflect.Type][]erasedNotificationHandler,
+		len(o.notifications),
+	)
+	med.interceptors = o.interceptors
+	med.middlewares = o.middlewares
 
 	for _, reg := range o.requests {
 		if _, dup := med.requestHandlers[reg.key]; dup {
@@ -279,6 +297,147 @@ func New(opts ...Option) (Mediator, error) {
 	}
 
 	return wrapped, nil
+}
+
+// Proxy is a placeholder for a mediator assembled later. From the very beginning it
+// is a Mediator — the constructors of repositories, handlers, and services capture it
+// in place of the future instance — and every dispatch forwards to the current
+// assembly. This is the virtual proxy: the "real" object materializes at Assemble.
+//
+// The design resolves the wiring cycle "mediator → handler → repository → mediator":
+// the repository takes mediatr.Mediator — the interface of this library — and receives
+// a working implementation (the proxy) from the first line, with no setter and no
+// context value involved.
+//
+// Assemble is single-shot: exactly one invocation runs the assembly, and every other
+// invocation — concurrent or later — returns ErrAlreadyAssembled carrying the place
+// of its own call. A failed invocation counts as the one attempt: the proxy stays
+// unassembled, and a retry requires a new proxy. Whole-mediator decorators wrap the
+// published result, so the proxy forwards to them as well: no dispatch path skips
+// the decorators, not even the dispatches of the holders that captured the proxy
+// before the assembly. Until the assembly lands, the dispatch waits for it —
+// Send and Publish alike — and ctx cancellation unblocks the wait; a failed
+// assembly settles every wait with the assembly error wrapped in
+// ErrAssemblyFailed. A Proxy is created with NewProxy only: the zero value is not
+// a working proxy.
+type Proxy struct {
+	once    sync.Once
+	inner   atomic.Pointer[dispatchTarget] // nil until the first Assemble
+	ready   chan struct{}                  // closed after a successful Assemble
+	fail    chan struct{}                  // closed after a failed Assemble
+	failErr error                          // the assembly failure; set before close(fail)
+}
+
+// dispatchTarget is the current dispatch target of a Proxy: the assembled mediator
+// the proxy forwards to. A nil pointer means the proxy has not been assembled yet.
+type dispatchTarget struct {
+	mediator Mediator
+}
+
+// NewProxy creates a proxy: a Mediator that stays unassembled — its dispatch
+// waits for the first Assemble — until Assemble is called on it. The constructors
+// of the application components capture the proxy before the handlers exist.
+// The zero value of Proxy is not a working proxy: create proxies with NewProxy.
+//
+//	prx := mediatr.NewProxy()
+//	repo := NewRepository(prx)
+//	mtr, err := prx.Assemble(mediatr.WithRequestFunc(NewOrderHandler(repo).Handle))
+func NewProxy() *Proxy {
+	return &Proxy{
+		ready: make(chan struct{}),
+		fail:  make(chan struct{}),
+	}
+}
+
+// Assemble applies the options — the same ones New takes — to a new core, wraps
+// the whole-mediator decorators around it, and publishes the result to the proxy.
+// It returns the direct handle to the published chain; the proxy stays valid and
+// forwards to it, so the returned value may be discarded. Assemble is a single-shot
+// assembly-phase call: exactly one invocation runs the assembly — concurrent or
+// later invocations return ErrAlreadyAssembled carrying the place of their own
+// call — and a failed invocation consumes the attempt, so a retry requires a new
+// proxy.
+func (p *Proxy) Assemble(opts ...Option) (Mediator, error) {
+	if p == nil {
+		return nil, ErrNilMediator
+	}
+
+	created := newCallSite("Assemble")
+
+	var (
+		wrapped Mediator
+		err     = ErrAlreadyAssembled
+	)
+
+	p.once.Do(func() {
+		med := &mediator{}
+
+		wrapped, err = med.assemble(opts)
+		if err == nil {
+			p.inner.Store(&dispatchTarget{mediator: wrapped})
+			close(p.ready)
+		} else {
+			p.failErr = err
+			close(p.fail)
+		}
+	})
+
+	if err != nil {
+		return nil, created.at(err)
+	}
+
+	return wrapped, nil
+}
+
+// Send is the implementation of the Mediator method of the same name: the dispatch
+// waits for the assembly and then forwards to it. A typed-nil proxy reports
+// ErrNilMediator; a cancelled context unblocks the wait with its error.
+func (p *Proxy) Send(ctx context.Context, request any) (any, error) {
+	if p == nil {
+		return nil, ErrNilMediator
+	}
+
+	target, err := p.await(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("mediatr: send %T: %w", request, err)
+	}
+
+	return target.mediator.Send(ctx, request)
+}
+
+// Publish is the implementation of the Mediator method of the same name: the dispatch
+// waits for the assembly and then forwards to it. A typed-nil proxy reports
+// ErrNilMediator; a cancelled context unblocks the wait with its error.
+func (p *Proxy) Publish(ctx context.Context, notifications ...any) error {
+	if p == nil {
+		return ErrNilMediator
+	}
+
+	target, err := p.await(ctx)
+	if err != nil {
+		return fmt.Errorf("mediatr: publish: %w", err)
+	}
+
+	return target.mediator.Publish(ctx, notifications...)
+}
+
+// await blocks until the single Assemble settles the proxy and returns its
+// dispatch target. A successful assembly closes the ready channel, a failed one
+// closes fail — after that the fast path is a plain atomic load. A cancelled
+// context unblocks the wait.
+func (p *Proxy) await(ctx context.Context) (*dispatchTarget, error) {
+	if cur := p.inner.Load(); cur != nil {
+		return cur, nil
+	}
+
+	select {
+	case <-p.ready:
+		return p.inner.Load(), nil
+	case <-p.fail:
+		return nil, fmt.Errorf("%w: %w", ErrAssemblyFailed, p.failErr)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Send is the implementation of the Mediator method of the same name.
@@ -435,26 +594,26 @@ func WithOptions(opts ...Option) Option {
 	})
 }
 
-// callSite is the option name and the place it was created (the file and line of the
-// With* call). It is added to application errors so the developer sees which call
-// is problematic without manual searching.
+// callSite is the name of a call and the place it was made (the file and the line).
+// It is added to application errors so the developer sees which call is problematic
+// without manual searching.
 type callSite struct {
 	name string
 	file string
 	line int
 }
 
-// newCallSite records the name and the place of the option constructor call:
-// skip=2 — the helper itself, the With* constructor, the calling code.
+// newCallSite records the name and the place of the call: skip=2 skips the helper
+// itself and the constructor, leaving the calling code.
 func newCallSite(name string) callSite {
 	_, file, line, _ := runtime.Caller(2)
 
 	return callSite{name: name, file: file, line: line}
 }
 
-// at enriches the error with the option name and the place it was created.
+// at enriches the error with the call name and the place it was made.
 func (c callSite) at(err error) error {
-	return fmt.Errorf("%w (option %s created at %s:%d)", err, c.name, c.file, c.line)
+	return fmt.Errorf("%w (%s created at %s:%d)", err, c.name, c.file, c.line)
 }
 
 // Registrations accumulated by options; New assembles the mediator maps from them.

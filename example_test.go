@@ -225,3 +225,86 @@ func (auditLogger) Handle(_ context.Context, e orderPlacedEvent) error {
 
 	return nil
 }
+
+// ExampleNewProxy resolves the wiring cycle "mediator → handler → repository →
+// mediator": the proxy is a Mediator from the first line, the constructors capture
+// it, and Assemble materializes the real mediator — with the decorators — into the
+// very handle the application holds.
+func ExampleNewProxy() {
+	medProxy := mediatr.NewProxy()
+
+	repo := &proxyRepository{medProxy: medProxy}
+
+	mtr, err := medProxy.Assemble(
+		mediatr.WithRequestFunc(func(ctx context.Context, cmd proxyOrder) (int, error) {
+			if err := repo.Save(ctx, cmd); err != nil {
+				return 0, err
+			}
+
+			return cmd.ID, nil
+		}),
+		mediatr.WithNotificationFunc(
+			func(_ context.Context, e proxyOrderSaved) error {
+				fmt.Println("subscriber: order", e.OrderID, "saved")
+
+				return nil
+			}),
+		mediatr.WithDecorator(func(next mediatr.Mediator) mediatr.Mediator {
+			return auditingMediator{next}
+		}),
+	)
+	must(err)
+
+	id, err := mediatr.Send[proxyOrder, int](context.Background(), medProxy, proxyOrder{ID: 7})
+	must(err)
+
+	fmt.Println("saved order:", id)
+	fmt.Println("returned handle is the direct chain:", mtr != medProxy)
+
+	// Output:
+	// decorator: send
+	// decorator: publish
+	// subscriber: order 7 saved
+	// saved order: 7
+	// returned handle is the direct chain: true
+}
+
+// proxyOrder is a state-changing request of the proxy example.
+type proxyOrder struct {
+	ID int
+}
+
+// proxyOrderSaved is the event the repository publishes when an order is stored.
+type proxyOrderSaved struct {
+	OrderID int
+}
+
+// proxyRepository is the dependency that closes the wiring cycle: it captures the
+// proxy — a Mediator from the very first line — long before the assembly exists.
+type proxyRepository struct {
+	medProxy mediatr.Mediator
+}
+
+// Save stores the order and publishes the domain event through the proxy captured
+// at construction.
+func (r *proxyRepository) Save(ctx context.Context, order proxyOrder) error {
+	return mediatr.Publish(ctx, r.medProxy, proxyOrderSaved{OrderID: order.ID})
+}
+
+// auditingMediator is a whole-mediator decorator: it wraps whatever the proxy
+// forwards to, so even the publications of the early holders pass through it.
+type auditingMediator struct {
+	next mediatr.Mediator
+}
+
+func (m auditingMediator) Send(ctx context.Context, request any) (any, error) {
+	fmt.Println("decorator: send")
+
+	return m.next.Send(ctx, request)
+}
+
+func (m auditingMediator) Publish(ctx context.Context, notifications ...any) error {
+	fmt.Println("decorator: publish")
+
+	return m.next.Publish(ctx, notifications...)
+}

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -572,7 +573,7 @@ func TestNew(t *testing.T) {
 
 		// Then — the error names the option and points at the second call.
 		mustErrorIs(t, err, ErrDuplicateHandler)
-		mustContains(t, err.Error(), "option WithRequestHandler created at")
+		mustContains(t, err.Error(), "WithRequestHandler created at")
 		mustContains(t, err.Error(), "mediatr_test.go")
 	})
 
@@ -587,7 +588,7 @@ func TestNew(t *testing.T) {
 
 		// Then — the duplicate option is named.
 		mustErrorIs(t, err, ErrDuplicateHandler)
-		mustContains(t, err.Error(), "option WithRequestFunc created at")
+		mustContains(t, err.Error(), "WithRequestFunc created at")
 	})
 
 	t.Run("includes option creation site in error", func(t *testing.T) {
@@ -599,7 +600,7 @@ func TestNew(t *testing.T) {
 
 		// Then — the error text contains the option name and its creation site.
 		mustErrorIs(t, err, ErrNilHandler)
-		mustContains(t, err.Error(), "option WithRequestHandler created at")
+		mustContains(t, err.Error(), "WithRequestHandler created at")
 		mustContains(t, err.Error(), "mediatr_test.go")
 	})
 
@@ -818,7 +819,7 @@ func TestWithOptions(t *testing.T) {
 
 		// Then — the error surfaces with the creation site of the failing option, not of the group.
 		mustErrorIs(t, err, ErrNilHandler)
-		mustContains(t, err.Error(), "option WithRequestHandler created at")
+		mustContains(t, err.Error(), "WithRequestHandler created at")
 	})
 
 	t.Run("empty group is a no-op", func(t *testing.T) {
@@ -887,7 +888,7 @@ func TestWithDecorator(t *testing.T) {
 
 		// Then
 		mustErrorIs(t, err, ErrNilDecorator)
-		mustContains(t, err.Error(), "option WithDecorator created at")
+		mustContains(t, err.Error(), "WithDecorator created at")
 	})
 
 	t.Run("fails when decorator returns nil", func(t *testing.T) {
@@ -899,5 +900,372 @@ func TestWithDecorator(t *testing.T) {
 
 		// Then
 		mustContains(t, err.Error(), "decorator returned nil Mediator")
+	})
+}
+
+// countingDecorator counts the requests that passed through the decorated chain.
+type countingDecorator struct {
+	next  Mediator
+	sends *atomic.Int64
+}
+
+func (d countingDecorator) Send(ctx context.Context, request any) (any, error) {
+	d.sends.Add(1)
+
+	return d.next.Send(ctx, request)
+}
+
+func (d countingDecorator) Publish(ctx context.Context, notifications ...any) error {
+	return d.next.Publish(ctx, notifications...)
+}
+
+func TestNewProxy(t *testing.T) {
+	t.Run("leaves the proxy unassembled: the dispatch waits", func(t *testing.T) {
+		// Given — a fresh proxy and a live ctx.
+		prx := NewProxy()
+		ctx, cancel := context.WithCancel(context.Background())
+
+		done := make(chan error)
+
+		// When — the dispatch starts on the fresh proxy.
+		go func() {
+			_, err := Send[pingRequest, string](ctx, prx, pingRequest{})
+			done <- err
+		}()
+
+		// Then — it is still waiting: nothing has settled the proxy.
+		select {
+		case <-prx.ready:
+			t.Fatal("the assembly settled without Assemble")
+		case <-prx.fail:
+			t.Fatal("the assembly failed without Assemble")
+		case err := <-done:
+			t.Fatalf("the dispatch settled without Assemble: %v", err)
+		default:
+		}
+
+		// And — the cancel unblocks the wait with the ctx error.
+		cancel()
+		mustErrorIs(t, <-done, context.Canceled)
+	})
+}
+
+func TestProxy_Assemble(t *testing.T) {
+	t.Run("publishes the decorated chain to every holder", func(t *testing.T) {
+		// Given — a counting decorator installed at Assemble.
+		prx := NewProxy()
+
+		var sends atomic.Int64
+
+		mtr, err := prx.Assemble(
+			WithDecorator(func(next Mediator) Mediator {
+				return countingDecorator{next: next, sends: &sends}
+			}),
+			WithRequestFunc(
+				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
+		)
+		mustNoError(t, err)
+
+		// When — one dispatch through the proxy, one through the direct handle.
+		_, err = Send[pingRequest, string](context.Background(), prx, pingRequest{})
+		mustNoError(t, err)
+		_, err = Send[pingRequest, string](context.Background(), mtr, pingRequest{})
+		mustNoError(t, err)
+
+		// Then — the early holder passes through the decorators too.
+		mustEqual(t, int64(2), sends.Load())
+	})
+
+	t.Run("rejects the second call with ErrAlreadyAssembled", func(t *testing.T) {
+		// Given — a proxy assembled once.
+		prx := NewProxy()
+		_, err := prx.Assemble(WithRequestFunc(
+			func(context.Context, pingRequest) (string, error) { return "first", nil }))
+		mustNoError(t, err)
+
+		// When — the second call.
+		_, err = prx.Assemble(WithRequestFunc(
+			func(context.Context, pingRequest) (string, error) { return "second", nil }))
+
+		// Then — the sentinel with the place of the call, the first assembly alive.
+		mustErrorIs(t, err, ErrAlreadyAssembled)
+		mustContains(t, err.Error(), "Assemble created at")
+		answer, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
+		mustNoError(t, err)
+		mustEqual(t, "first", answer)
+	})
+
+	t.Run("keeps the first assembly serving when the second call is broken", func(t *testing.T) {
+		// Given — a live assembly with the "first" handler.
+		prx := NewProxy()
+		_, err := prx.Assemble(WithRequestFunc(
+			func(context.Context, pingRequest) (string, error) { return "first", nil }))
+		mustNoError(t, err)
+
+		// When — a broken second call is rejected by the single-shot guard.
+		_, err = prx.Assemble(WithRequestFunc[pingRequest, string](nil))
+		mustErrorIs(t, err, ErrAlreadyAssembled)
+
+		// Then — the first assembly keeps serving.
+		answer, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
+		mustNoError(t, err)
+		mustEqual(t, "first", answer)
+	})
+
+	t.Run("consumes the single attempt on a failure", func(t *testing.T) {
+		// Given — a broken first call: a nil handler.
+		prx := NewProxy()
+		_, err := prx.Assemble(WithRequestFunc[pingRequest, string](nil))
+		mustContains(t, err.Error(), "WithRequestFunc created at")
+
+		// When — any retry.
+		_, err = prx.Assemble(WithRequestFunc(
+			func(context.Context, pingRequest) (string, error) { return "pong", nil }))
+
+		// Then — the attempt is consumed, the dispatch settles with the failure.
+		mustErrorIs(t, err, ErrAlreadyAssembled)
+		_, err = Send[pingRequest, string](context.Background(), prx, pingRequest{})
+		mustErrorIs(t, err, ErrAssemblyFailed)
+	})
+
+	t.Run("rejects the concurrent second call", func(t *testing.T) {
+		// Given — eight goroutines assembling one proxy at once.
+		prx := NewProxy()
+
+		const workers = 8
+
+		var (
+			wg         sync.WaitGroup
+			successes  atomic.Int64
+			rejections atomic.Int64
+		)
+
+		// When — every worker races for the single assembly slot.
+		for range workers {
+			wg.Add(1)
+
+			go func() {
+				defer wg.Done()
+
+				_, err := prx.Assemble(WithRequestFunc(
+					func(context.Context, pingRequest) (string, error) { return "pong", nil }))
+				switch {
+				case err == nil:
+					successes.Add(1)
+				case errors.Is(err, ErrAlreadyAssembled):
+					rejections.Add(1)
+				default:
+					t.Error(err)
+				}
+			}()
+		}
+
+		wg.Wait()
+
+		// Then — exactly one assembly won, the rest carry the sentinel.
+		mustEqual(t, int64(1), successes.Load())
+		mustEqual(t, int64(workers-1), rejections.Load())
+	})
+
+	t.Run("reports ErrNilMediator on a nil receiver", func(t *testing.T) {
+		// Given — a nil *Proxy.
+		var prx *Proxy
+
+		// When — Assemble is called on the nil receiver.
+		_, err := prx.Assemble(WithRequestFunc(
+			func(context.Context, pingRequest) (string, error) { return "pong", nil }))
+
+		// Then — the sentinel instead of a panic.
+		mustErrorIs(t, err, ErrNilMediator)
+	})
+}
+
+func TestProxy_Send(t *testing.T) {
+	t.Run("waits for the first Assemble", func(t *testing.T) {
+		// Given — a proxy with no assembly yet and a dispatch in flight.
+		prx := NewProxy()
+		ctx := context.Background()
+
+		type result struct {
+			answer string
+			err    error
+		}
+
+		done := make(chan result)
+
+		go func() {
+			answer, err := Send[pingRequest, string](ctx, prx, pingRequest{})
+			done <- result{answer: answer, err: err}
+		}()
+
+		// When — the assembly lands while the dispatch is waiting.
+		_, err := prx.Assemble(WithRequestFunc(
+			func(context.Context, pingRequest) (string, error) { return "pong", nil }))
+		mustNoError(t, err)
+
+		// Then — the waiting dispatch proceeds with the fresh assembly.
+		got := <-done
+		mustNoError(t, got.err)
+		mustEqual(t, "pong", got.answer)
+	})
+
+	t.Run("reports the context error of a cancelled wait", func(t *testing.T) {
+		// Given — a proxy that is never assembled and an already cancelled ctx.
+		prx := NewProxy()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		// When
+		_, err := Send[pingRequest, string](ctx, prx, pingRequest{})
+
+		// Then — the wait returns the context error immediately.
+		mustErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("settles with ErrAssemblyFailed after a failed assembly", func(t *testing.T) {
+		// Given — a broken assembly: the attempt is consumed for good.
+		prx := NewProxy()
+		_, err := prx.Assemble(WithRequestFunc[pingRequest, string](nil))
+		mustError(t, err)
+
+		// When — the ctx is live, but the wiring already broke.
+		_, err = Send[pingRequest, string](context.Background(), prx, pingRequest{})
+
+		// Then — the wait settles immediately with the sentinel wrapping the cause.
+		mustErrorIs(t, err, ErrAssemblyFailed)
+		mustErrorIs(t, err, ErrNilHandler)
+		mustContains(t, err.Error(), "WithRequestFunc created at")
+	})
+
+	t.Run("skips the wait on an assembled proxy", func(t *testing.T) {
+		// Given — an assembled proxy.
+		prx := NewProxy()
+		_, err := prx.Assemble(WithRequestFunc(
+			func(context.Context, pingRequest) (string, error) { return "pong", nil }))
+		mustNoError(t, err)
+
+		// When — the ready channel is closed, so the wait is a plain load.
+		answer, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
+
+		// Then
+		mustNoError(t, err)
+		mustEqual(t, "pong", answer)
+	})
+
+	t.Run("reports ErrNilMediator on a nil receiver", func(t *testing.T) {
+		// Given — a nil *Proxy flowing where a Mediator is expected.
+		var prx *Proxy
+
+		// When
+		_, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
+
+		// Then — the sentinel instead of a panic.
+		mustErrorIs(t, err, ErrNilMediator)
+	})
+}
+
+func TestProxy_Publish(t *testing.T) {
+	t.Run("waits for the first Assemble", func(t *testing.T) {
+		// Given — a proxy with no assembly yet and a publish in flight.
+		prx := NewProxy()
+		ctx := context.Background()
+		done := make(chan error)
+
+		go func() {
+			done <- Publish(ctx, prx, orderNotification{})
+		}()
+
+		// When
+		_, err := prx.Assemble(WithNotificationFunc(
+			func(context.Context, orderNotification) error { return nil }))
+		mustNoError(t, err)
+
+		// Then
+		mustNoError(t, <-done)
+	})
+
+	t.Run("reports the context error of a cancelled wait", func(t *testing.T) {
+		// Given — a proxy that is never assembled and an already cancelled ctx.
+		prx := NewProxy()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		// When
+		err := Publish(ctx, prx, orderNotification{})
+
+		// Then — the wait returns the context error immediately.
+		mustErrorIs(t, err, context.Canceled)
+	})
+
+	t.Run("settles with ErrAssemblyFailed after a failed assembly", func(t *testing.T) {
+		// Given — a broken assembly: the attempt is consumed for good.
+		prx := NewProxy()
+		_, err := prx.Assemble(WithRequestFunc[pingRequest, string](nil))
+		mustError(t, err)
+
+		// When — the ctx is live, but the wiring already broke.
+		err = Publish(context.Background(), prx, orderNotification{})
+
+		// Then — the wait settles immediately with the sentinel.
+		mustErrorIs(t, err, ErrAssemblyFailed)
+	})
+
+	t.Run("reports ErrNilMediator on a nil receiver", func(t *testing.T) {
+		// Given — a nil *Proxy flowing where a Mediator is expected.
+		var prx *Proxy
+
+		// When
+		err := Publish(context.Background(), prx, orderNotification{})
+
+		// Then — the sentinel instead of a panic.
+		mustErrorIs(t, err, ErrNilMediator)
+	})
+}
+
+func TestProxyConcurrentDispatch(t *testing.T) {
+	t.Run("the dispatch under the first Assemble proceeds once it lands", func(t *testing.T) {
+		// Given — four goroutines dispatching while the first assembly lands.
+		prx := NewProxy()
+
+		var wg sync.WaitGroup
+
+		for range 4 {
+			wg.Add(1)
+
+			go func() {
+				defer wg.Done()
+
+				for range 50 {
+					// The dispatches wait for the assembly instead of failing.
+					if _, err := Send[pingRequest, string](
+						context.Background(),
+						prx,
+						pingRequest{},
+					); err != nil {
+						t.Error(err)
+					}
+
+					if err := Publish(context.Background(), prx, orderNotification{}); err != nil {
+						t.Error(err)
+					}
+				}
+			}()
+		}
+
+		// When — the single assembly lands under the load.
+		_, err := prx.Assemble(
+			WithRequestFunc(
+				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
+			WithNotificationFunc(
+				func(context.Context, orderNotification) error { return nil }),
+		)
+		mustNoError(t, err)
+
+		wg.Wait()
+
+		// Then — the dispatches saw the assembly.
+		answer, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
+		mustNoError(t, err)
+		mustEqual(t, "pong", answer)
 	})
 }

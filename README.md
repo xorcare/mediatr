@@ -201,11 +201,44 @@ _, err = mediatr.Send[StatusUpdate, any](ctx, mtr, cmd)
 
 A nil handler result reaches the caller as the zero value of `TResponse`.
 
+## Wiring cycle and the Proxy
+
+A repository that publishes events holds the mediator, while the mediator collects the
+handlers that use the repository — the wiring cycle "mediator → handler → repository →
+mediator". The proxy breaks it at the wiring level: the repository takes
+`mediatr.Mediator`, and the proxy is a working implementation from the first line;
+`Assemble` materializes the real mediator behind that very handle.
+
+```go
+medProxy := mediatr.NewProxy()
+
+repo := NewRepository(medProxy)
+
+mtr, err := medProxy.Assemble(
+	mediatr.WithRequestFunc(NewOrderHandler(repo).Handle),
+	mediatr.WithNotificationFunc(OnOrderSaved),
+	mediatr.WithDecorator(Recover),
+)
+```
+
+`Assemble` takes the same options as `New`. Whole-mediator decorators wrap the
+published result, and the proxy forwards to them — no dispatch path skips the
+decorators, even from the holders that captured the proxy before the assembly.
+
+Until the assembly lands, the dispatch waits for it — `Send` and `Publish` block
+until the single `Assemble` settles — so keep the assembly off the dispatching
+goroutines: a publish from the same goroutine that should have assembled the
+proxy deadlocks. A cancelled context unblocks the wait; a failed assembly
+settles it for good with `ErrAssemblyFailed` wrapping the assembly error.
+`Assemble` is single-shot: exactly one call runs the assembly — concurrent or later
+calls are rejected with `ErrAlreadyAssembled` — and a failed call consumes the
+attempt, so a retry requires a new proxy.
+
 ## Semantics and guarantees
 
 - **One request type — exactly one handler.** Two options with the same request type
-  yield `ErrDuplicateHandler` in `New` (this also guards against a response type
-  conflict).
+  yield `ErrDuplicateHandler` in `New` or `Proxy.Assemble` (this also guards against a
+  response type conflict).
 - **One notification type — any number of handlers**, including several of the same
   type; they run sequentially in option order. `Publish` takes several notifications
   (the generic wrapper — a single type, the method — arbitrary ones). The error strategy
@@ -228,9 +261,9 @@ A nil handler result reaches the caller as the zero value of `TResponse`.
 - **Context cancellation**: `Send`/`Publish` with an already canceled `ctx` never reach
   the handler; the caller's `ctx` is passed as is to handlers, interceptors, and
   middleware.
-- **Concurrency**: the mediator is immutable after construction — registrations are only
-  possible through `New` options; `Mediator` is safe to use from multiple goroutines
-  without locks.
+- **Concurrency**: the mediator is immutable after its assembly — registrations happen
+  through `New` options or `Proxy.Assemble`; `Mediator` is safe to use from multiple
+  goroutines without locks.
 
 ## When mediatr is not needed
 
