@@ -84,7 +84,33 @@ func newMediatorWith[TRequest, TResponse any](
 	return mtr
 }
 
+// senderOnly carries the single Send method: a compile-time proof that Send
+// accepts a value without the full Mediator.
+type senderOnly struct {
+	answer string
+}
+
+func (s senderOnly) Send(context.Context, any) (any, error) { return s.answer, nil }
+
+// publisherOnly carries the single Publish method: a compile-time proof that
+// Publish accepts a value without the full Mediator.
+type publisherOnly struct{}
+
+func (publisherOnly) Publish(context.Context, ...any) error { return nil }
+
 func TestMediator_Send(t *testing.T) {
+	t.Run("accepts a Send-only mediator", func(t *testing.T) {
+		// Given — a value carrying the Send method alone, not the full Mediator.
+		only := senderOnly{answer: "pong"}
+
+		// When
+		answer, err := Send[pingRequest, string](context.Background(), only, pingRequest{})
+
+		// Then — the narrow capability is enough to dispatch.
+		mustNoError(t, err)
+		mustEqual(t, "pong", answer)
+	})
+
 	t.Run("returns handler result", func(t *testing.T) {
 		// Given
 		handler := &stubPingHandler{res: "pong!"}
@@ -351,6 +377,17 @@ func TestMediator_Send(t *testing.T) {
 }
 
 func TestMediator_Publish(t *testing.T) {
+	t.Run("accepts a Publish-only mediator", func(t *testing.T) {
+		// Given — a value carrying the Publish method alone, not the full Mediator.
+		only := publisherOnly{}
+
+		// When
+		err := Publish(context.Background(), only, orderNotification{})
+
+		// Then — the narrow capability is enough to publish.
+		mustNoError(t, err)
+	})
+
 	t.Run("runs all handlers in registration order", func(t *testing.T) {
 		// Given
 		var log []string

@@ -201,27 +201,52 @@ func (f NotificationHandlerFunc[TNotification]) Handle(
 	return f(ctx, notification)
 }
 
-// Mediator is a mediator: request dispatch and notification publishing. It is created
-// through New or Proxy.Assemble, both returning this interface; the assembled
-// implementation is unexported, and Proxy forwards to it. After its assembly the
-// mediator is immutable, so concurrent use is safe without locks.
+// Sender is the capability of dispatching a request to the single handler
+// registered for its type. The request passes through the interceptor pipeline
+// assembled around the handler call. Handlers and interceptors are registered
+// through New or Proxy.Assemble options (WithRequestHandler, WithRequestFunc,
+// WithInterceptor).
 //
-// The interface methods operate on type-erased values (after generic type erasure).
-// The type-safe wrappers over them are package-level functions: Send and Publish;
-// handlers, interceptors, and middleware are registered through New options
-// (WithRequestHandler, WithNotificationHandler, WithInterceptor, WithMiddleware, etc.).
-type Mediator interface {
-	// Send dispatches a request to the single handler of its type, passing it through
-	// the interceptor pipeline. The request arrives type-erased (any); the type-safe
-	// wrapper is Send.
+// The dispatch operates on type-erased values; the type-safe form is the
+// package-level Send function, which takes any Sender — a component that only
+// sends requests may depend on this capability alone instead of the whole
+// Mediator.
+type Sender interface {
+	// Send dispatches the request to its single handler through the interceptor
+	// pipeline. The request arrives type-erased; an interceptor may modify it or
+	// replace it with a copy of the same type. The type-safe form is the
+	// package-level Send function.
 	Send(ctx context.Context, request any) (any, error)
+}
 
-	// Publish publishes notifications to all registered handlers of their types, passing
-	// each call through the notification middleware pipeline. This is the type-erased
-	// form; the type-safe wrapper is Publish. Events whose types are known only at
-	// runtime are published through the method directly:
-	// mtr.Publish(ctx, order.PullEvents()...).
+// Publisher is the capability of publishing a notification to every handler
+// registered for its type. Each subscriber call passes through the middleware
+// pipeline assembled around it. Handlers and middleware are registered through
+// New or Proxy.Assemble options (WithNotificationHandler,
+// WithNotificationFunc, WithMiddleware).
+//
+// The publishing operates on type-erased values; the type-safe form is the
+// package-level Publish function, which takes any Publisher — a component that
+// only publishes events may depend on this capability alone instead of the
+// whole Mediator.
+type Publisher interface {
+	// Publish publishes the notifications to all their subscribers through the
+	// middleware pipelines. The notifications arrive type-erased; events whose
+	// types are known only at runtime are published through this method
+	// directly, e.g. mtr.Publish(ctx, order.PullEvents()...). The type-safe
+	// form is the package-level Publish function.
 	Publish(ctx context.Context, notifications ...any) error
+}
+
+// Mediator is a Sender and a Publisher over one assembly: a single value that
+// both dispatches requests and publishes notifications. It is created through
+// New or Proxy.Assemble — the assembled implementation is unexported, and the
+// Proxy forwards to it. After its assembly the mediator never changes, so
+// concurrent use is safe without locks. Prefer the narrow Sender or Publisher
+// in components that use one direction alone.
+type Mediator interface {
+	Sender
+	Publisher
 }
 
 // Handler signatures after type erasure: this is how handlers of different types
@@ -490,15 +515,15 @@ func (med *mediator) Publish(ctx context.Context, notifications ...any) error {
 //	id, err := mediatr.Send[CreateOrderCommand, int](ctx, mtr, cmd)
 func Send[TRequest, TResponse any](
 	ctx context.Context,
-	mtr Mediator,
+	sender Sender,
 	request TRequest,
 ) (TResponse, error) {
 	var zero TResponse
-	if mtr == nil {
+	if sender == nil {
 		return zero, ErrNilMediator
 	}
 
-	result, err := mtr.Send(ctx, request)
+	result, err := sender.Send(ctx, request)
 	if err != nil {
 		return zero, err
 	}
@@ -540,10 +565,10 @@ func Send[TRequest, TResponse any](
 //	err := mediatr.Publish(ctx, mtr, first, second)
 func Publish[TNotification any](
 	ctx context.Context,
-	mtr Mediator,
+	publisher Publisher,
 	notification ...TNotification,
 ) error {
-	if mtr == nil {
+	if publisher == nil {
 		return ErrNilMediator
 	}
 
@@ -557,7 +582,7 @@ func Publish[TNotification any](
 		events[i] = n
 	}
 
-	return mtr.Publish(ctx, events...)
+	return publisher.Publish(ctx, events...)
 }
 
 // Option configures the mediator at construction (functional options): handlers,
