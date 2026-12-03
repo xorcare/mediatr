@@ -20,8 +20,8 @@
 //     modify the request or replace it with a copy;
 //   - a pipeline of notification middleware around every subscriber — WithMiddleware;
 //     a notification is immutable and middleware uses it only as context;
-//   - wrappers around an existing mediator — WithDecorator; the first registered
-//     wrapper is the outermost one;
+//   - wrappers around the assembled dispatch — WithSendDecorator and
+//     WithPublishDecorator; the first registered one is the outermost;
 //   - WithOptions groups options into one — the assembly point for modules
 //     (medrecover.With and similar register all their wrappers with a single call);
 //   - context.Context is passed as is to every handler, interceptor, and middleware.
@@ -71,9 +71,9 @@
 //     registered one is the outermost; a notification is immutable — middleware uses
 //     it only as context; middleware that skips next skips the handler, and its error
 //     follows the publish error strategy;
-//   - decorators (WithDecorator) are applied to the assembled mediator after all
-//     registrations: the first registered one is the outermost; a wrapper returning
-//     nil panics;
+//   - decorators (WithSendDecorator, WithPublishDecorator) are applied to the
+//     assembled dispatch and publication after all registrations: the first
+//     registered one is the outermost; a wrapper returning nil fails the assembly;
 //   - publishing a notification or event with no registered handlers is a no-op:
 //     a notification does not have to have subscribers. A request without a handler,
 //     unlike a notification, yields ErrHandlerNotFound.
@@ -109,7 +109,7 @@ var (
 	// ErrNilMiddleware is returned when a nil notification middleware is registered.
 	ErrNilMiddleware = errors.New("mediatr: nil middleware")
 
-	// ErrNilDecorator is returned when a nil mediator decorator is registered.
+	// ErrNilDecorator is returned when a nil send or publish decorator is registered.
 	ErrNilDecorator = errors.New("mediatr: nil decorator")
 
 	// ErrNilMediator is returned when the Mediator (interface) is nil.
@@ -274,8 +274,8 @@ func New(opts ...Option) (Mediator, error) {
 }
 
 // assemble applies the options to the mediator: it fills the handler maps, installs
-// the pipelines, and wraps the whole-mediator decorators around the result. It is the
-// single assembly path shared by New and Proxy.Assemble.
+// the pipelines, and wraps the send and publish decorators around the corresponding
+// directions. It is the single assembly path shared by New and Proxy.Assemble.
 func (med *mediator) assemble(opts []Option) (Mediator, error) {
 	var o options
 
@@ -308,20 +308,49 @@ func (med *mediator) assemble(opts []Option) (Mediator, error) {
 		med.notificationHandlers[reg.key] = append(med.notificationHandlers[reg.key], reg.handler)
 	}
 
-	// Decorators are applied to the assembled mediator; the first registered one is
-	// the outermost, so we wrap from the end. A wrapper returning nil is a programmer
+	// Decorators wrap the assembled directions; the first registered one is the
+	// outermost, so we wrap from the end. A wrapper returning nil is a programmer
 	// error.
-	var wrapped Mediator = med
+	var send Sender = med
 
-	for _, v := range slices.Backward(o.decorators) {
-		wrapped = v(wrapped)
+	for _, v := range slices.Backward(o.sendDecorators) {
+		send = v(send)
 
-		if wrapped == nil {
-			return nil, errors.New("mediatr: decorator returned nil Mediator")
+		if send == nil {
+			return nil, errors.New("mediatr: send decorator returned nil Sender")
 		}
 	}
 
-	return wrapped, nil
+	var publish Publisher = med
+
+	for _, v := range slices.Backward(o.publishDecorators) {
+		publish = v(publish)
+
+		if publish == nil {
+			return nil, errors.New("mediatr: publish decorator returned nil Publisher")
+		}
+	}
+
+	if len(o.sendDecorators) == 0 && len(o.publishDecorators) == 0 {
+		return med, nil
+	}
+
+	return decoratedMediator{send: send, publish: publish}, nil
+}
+
+// decoratedMediator combines the independently decorated directions into one
+// Mediator: Send goes through the sender chain, Publish through the publisher one.
+type decoratedMediator struct {
+	send    Sender
+	publish Publisher
+}
+
+func (d decoratedMediator) Send(ctx context.Context, request any) (any, error) {
+	return d.send.Send(ctx, request)
+}
+
+func (d decoratedMediator) Publish(ctx context.Context, notifications ...any) error {
+	return d.publish.Publish(ctx, notifications...)
 }
 
 // Proxy is a placeholder for a mediator assembled later. From the very beginning it
@@ -337,10 +366,10 @@ func (med *mediator) assemble(opts []Option) (Mediator, error) {
 // Assemble is single-shot: exactly one invocation runs the assembly, and every other
 // invocation — concurrent or later — returns ErrAlreadyAssembled carrying the place
 // of its own call. A failed invocation counts as the one attempt: the proxy stays
-// unassembled, and a retry requires a new proxy. Whole-mediator decorators wrap the
-// published result, so the proxy forwards to them as well: no dispatch path skips
-// the decorators, not even the dispatches of the holders that captured the proxy
-// before the assembly. Until the assembly lands, the dispatch waits for it —
+// // unassembled, and a retry requires a new proxy. Send and publish decorators wrap
+// the assembled directions, and the proxy forwards to them as well: no dispatch
+// path skips the decorators, not even the dispatches of the holders that captured
+// the proxy before the assembly. Until the assembly lands, the dispatch waits for it —
 // Send and Publish alike — and ctx cancellation unblocks the wait; a failed
 // assembly settles every wait with the assembly error wrapped in
 // ErrAssemblyFailed. A Proxy is created with NewProxy only: the zero value is not
@@ -375,8 +404,8 @@ func NewProxy() *Proxy {
 }
 
 // Assemble applies the options — the same ones New takes — to a new core, wraps
-// the whole-mediator decorators around it, and publishes the result to the proxy.
-// It returns the direct handle to the published chain; the proxy stays valid and
+// the send and publish decorators around it, and publishes the result to the proxy.
+// It returns the direct handle to the assembled mediator; the proxy stays valid and
 // forwards to it, so the returned value may be discarded. Assemble is a single-shot
 // assembly-phase call: exactly one invocation runs the assembly — concurrent or
 // later invocations return ErrAlreadyAssembled carrying the place of their own
@@ -601,7 +630,7 @@ func (f optionFunc) apply(o *options) error { return f(o) }
 // WithOptions groups options into one: they are applied in the order given, and the
 // first error stops application. It is intended for modules that collect all their
 // wrappers into a single option — for example, medrecover.With registers the request
-// interceptor, notification middleware, and a mediator wrapper with one call.
+// interceptor, the notification middleware, and both decorators with one call.
 //
 //	mtr, err := mediatr.New(
 //	    medrecover.With(),
@@ -657,11 +686,12 @@ type (
 
 // options is the mediator configuration accumulated by options before New is called.
 type options struct {
-	requests      []requestRegistration
-	notifications []notificationRegistration
-	interceptors  []Interceptor
-	middlewares   []Middleware
-	decorators    []func(Mediator) Mediator
+	requests          []requestRegistration
+	notifications     []notificationRegistration
+	interceptors      []Interceptor
+	middlewares       []Middleware
+	sendDecorators    []func(Sender) Sender
+	publishDecorators []func(Publisher) Publisher
 }
 
 // WithRequestHandler registers a request handler.
@@ -814,27 +844,57 @@ func WithMiddleware(middleware Middleware) Option {
 	})
 }
 
-// WithDecorator wraps an assembled mediator: after building the registries and
-// pipelines, New passes the value through all wrappers. The first registered one is
-// the outermost, as with interceptors and middleware. A wrapper returning nil fails
-// New with an error — that is a programmer error. decorate == nil is rejected with
-// ErrNilDecorator.
+// WithSendDecorator wraps the assembled request dispatch: after building the
+// registries and the interceptor pipeline, New passes the Sender through all the
+// wrappers. The first registered one is the outermost, as with interceptors. The
+// wrapper sees the whole Send invocation — the context check, the handler lookup,
+// the pipeline — unlike an interceptor, which wraps the single handler call inside.
+// A wrapper returning nil fails New with an error — that is a programmer error.
+// decorate == nil is rejected with ErrNilDecorator.
 //
 //	mtr, err := mediatr.New(
-//	    mediatr.WithDecorator(func(next mediatr.Mediator) mediatr.Mediator {
-//	        ... // for example, mediator-level logging, metrics, or tracing
+//	    mediatr.WithSendDecorator(func(next mediatr.Sender) mediatr.Sender {
+//	        ... // for example, request-level logging, metrics, or tracing
 //	    }),
 //	    ...,
 //	)
-func WithDecorator(decorate func(Mediator) Mediator) Option {
-	created := newCallSite("WithDecorator")
+func WithSendDecorator(decorate func(Sender) Sender) Option {
+	created := newCallSite("WithSendDecorator")
 
 	return optionFunc(func(o *options) error {
 		if decorate == nil {
 			return created.at(ErrNilDecorator)
 		}
 
-		o.decorators = append(o.decorators, decorate)
+		o.sendDecorators = append(o.sendDecorators, decorate)
+
+		return nil
+	})
+}
+
+// WithPublishDecorator wraps the assembled publication: after building the
+// registries and the middleware pipelines, New passes the Publisher through all the
+// wrappers. The first registered one is the outermost, as with middleware. The
+// wrapper sees the whole Publish invocation — one call with all the notifications,
+// the delivery loop, the pipelines — unlike a middleware, which wraps every
+// subscriber call separately. A wrapper returning nil fails New with an error —
+// that is a programmer error. decorate == nil is rejected with ErrNilDecorator.
+//
+//	mtr, err := mediatr.New(
+//	    mediatr.WithPublishDecorator(func(next mediatr.Publisher) mediatr.Publisher {
+//	        ... // for example, delivery-level logging, batching, or fan-out control
+//	    }),
+//	    ...,
+//	)
+func WithPublishDecorator(decorate func(Publisher) Publisher) Option {
+	created := newCallSite("WithPublishDecorator")
+
+	return optionFunc(func(o *options) error {
+		if decorate == nil {
+			return created.at(ErrNilDecorator)
+		}
+
+		o.publishDecorators = append(o.publishDecorators, decorate)
 
 		return nil
 	})

@@ -785,36 +785,44 @@ func TestWithMiddleware(t *testing.T) {
 	})
 }
 
-// mediatorFunc adapts functions to Mediator: for duplicate wrappers in decorator tests.
-type mediatorFunc struct {
-	send    func(ctx context.Context, request any) (any, error)
-	publish func(ctx context.Context, notifications ...any) error
-}
-
-func (m mediatorFunc) Send(ctx context.Context, request any) (any, error) {
-	return m.send(ctx, request)
-}
-
-func (m mediatorFunc) Publish(ctx context.Context, notifications ...any) error {
-	return m.publish(ctx, notifications...)
-}
-
-// recordingDecorator returns a wrapper recording the call order into a shared log.
-func recordingDecorator(name string, log *[]string) func(Mediator) Mediator {
-	return func(next Mediator) Mediator {
-		return mediatorFunc{
-			send: func(ctx context.Context, request any) (any, error) {
-				*log = append(*log, name+":send")
-
-				return next.Send(ctx, request)
-			},
-			publish: func(ctx context.Context, notifications ...any) error {
-				*log = append(*log, name+":publish")
-
-				return next.Publish(ctx, notifications...)
-			},
-		}
+// recordingSender returns a Send wrapper recording the call order into a log.
+func recordingSender(name string, log *[]string) func(Sender) Sender {
+	return func(next Sender) Sender {
+		return senderRecorder{name: name, log: log, next: next}
 	}
+}
+
+// senderRecorder records its Send pass and forwards to the next sender.
+type senderRecorder struct {
+	name string
+	log  *[]string
+	next Sender
+}
+
+func (r senderRecorder) Send(ctx context.Context, request any) (any, error) {
+	*r.log = append(*r.log, r.name+":send")
+
+	return r.next.Send(ctx, request)
+}
+
+// recordingPublisher returns a Publish wrapper recording the call order into a log.
+func recordingPublisher(name string, log *[]string) func(Publisher) Publisher {
+	return func(next Publisher) Publisher {
+		return publisherRecorder{name: name, log: log, next: next}
+	}
+}
+
+// publisherRecorder records its Publish pass and forwards to the next publisher.
+type publisherRecorder struct {
+	name string
+	log  *[]string
+	next Publisher
+}
+
+func (r publisherRecorder) Publish(ctx context.Context, notifications ...any) error {
+	*r.log = append(*r.log, r.name+":publish")
+
+	return r.next.Publish(ctx, notifications...)
 }
 
 func TestWithOptions(t *testing.T) {
@@ -873,14 +881,14 @@ func TestWithOptions(t *testing.T) {
 	})
 }
 
-func TestWithDecorator(t *testing.T) {
-	t.Run("wraps mediator, first registered is outermost", func(t *testing.T) {
+func TestWithSendDecorator(t *testing.T) {
+	t.Run("wraps the whole dispatch, first registered is outermost", func(t *testing.T) {
 		// Given — two wrappers over one mediator with a handler.
 		var log []string
 
 		mtr, err := New(
-			WithDecorator(recordingDecorator("first", &log)),
-			WithDecorator(recordingDecorator("second", &log)),
+			WithSendDecorator(recordingSender("first", &log)),
+			WithSendDecorator(recordingSender("second", &log)),
 			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "pong"}),
 		)
 		mustNoError(t, err)
@@ -894,15 +902,58 @@ func TestWithDecorator(t *testing.T) {
 		mustEqual(t, []string{"first:send", "second:send"}, log)
 	})
 
-	t.Run("wraps publish as well", func(t *testing.T) {
+	t.Run("wraps the no-handler path, unlike an interceptor", func(t *testing.T) {
+		// Given — a send wrapper around a mediator without a handler for the type.
+		var log []string
+
+		mtr, err := New(
+			WithSendDecorator(recordingSender("outer", &log)),
+			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "pong"}),
+		)
+		mustNoError(t, err)
+
+		// When — a request with no registered handler.
+		_, err = Send[orderNotification, any](context.Background(), mtr, orderNotification{})
+
+		// Then — the wrapper saw the lookup miss; an interceptor never runs here.
+		mustErrorIs(t, err, ErrHandlerNotFound)
+		mustEqual(t, []string{"outer:send"}, log)
+	})
+
+	t.Run("rejects nil decorator", func(t *testing.T) {
+		// Given — a nil value passed instead of a wrapper function.
+		decorator := WithSendDecorator(nil)
+
+		// When
+		_, err := New(decorator)
+
+		// Then
+		mustErrorIs(t, err, ErrNilDecorator)
+		mustContains(t, err.Error(), "WithSendDecorator created at")
+	})
+
+	t.Run("fails when decorator returns nil", func(t *testing.T) {
+		// Given — a wrapper that forgot to return a sender.
+		decorator := WithSendDecorator(func(Sender) Sender { return nil })
+
+		// When
+		_, err := New(decorator)
+
+		// Then
+		mustContains(t, err.Error(), "send decorator returned nil Sender")
+	})
+}
+
+func TestWithPublishDecorator(t *testing.T) {
+	t.Run("wraps the whole publication, first registered is outermost", func(t *testing.T) {
 		// Given
 		var log []string
 
 		created := &stubNotificationHandler{}
 
 		mtr, err := New(
-			WithDecorator(recordingDecorator("first", &log)),
-			WithDecorator(recordingDecorator("second", &log)),
+			WithPublishDecorator(recordingPublisher("first", &log)),
+			WithPublishDecorator(recordingPublisher("second", &log)),
 			WithNotificationHandler(created),
 		)
 		mustNoError(t, err)
@@ -916,44 +967,70 @@ func TestWithDecorator(t *testing.T) {
 		mustLen(t, created.calls, 1)
 	})
 
+	t.Run("wraps once per call, not once per subscriber", func(t *testing.T) {
+		// Given — one wrapper and two subscribers of the same type.
+		var log []string
+
+		first := &stubNotificationHandler{name: "first"}
+		second := &stubNotificationHandler{name: "second"}
+
+		mtr, err := New(
+			WithPublishDecorator(recordingPublisher("outer", &log)),
+			WithNotificationHandler(first),
+			WithNotificationHandler(second),
+		)
+		mustNoError(t, err)
+
+		// When — one call with two notifications.
+		err = Publish(
+			context.Background(),
+			mtr,
+			orderNotification{OrderID: 1},
+			orderNotification{OrderID: 2},
+		)
+
+		// Then — the wrapper ran once for the whole publication; the subscribers
+		// received every notification.
+		mustNoError(t, err)
+		mustEqual(t, []string{"outer:publish"}, log)
+		mustLen(t, first.calls, 2)
+		mustLen(t, second.calls, 2)
+	})
+
 	t.Run("rejects nil decorator", func(t *testing.T) {
 		// Given — a nil value passed instead of a wrapper function.
-		decorator := WithDecorator(nil)
+		decorator := WithPublishDecorator(nil)
 
 		// When
 		_, err := New(decorator)
 
 		// Then
 		mustErrorIs(t, err, ErrNilDecorator)
-		mustContains(t, err.Error(), "WithDecorator created at")
+		mustContains(t, err.Error(), "WithPublishDecorator created at")
 	})
 
 	t.Run("fails when decorator returns nil", func(t *testing.T) {
-		// Given — a wrapper that forgot to return a mediator.
-		decorator := WithDecorator(func(Mediator) Mediator { return nil })
+		// Given — a wrapper that forgot to return a publisher.
+		decorator := WithPublishDecorator(func(Publisher) Publisher { return nil })
 
 		// When
 		_, err := New(decorator)
 
 		// Then
-		mustContains(t, err.Error(), "decorator returned nil Mediator")
+		mustContains(t, err.Error(), "publish decorator returned nil Publisher")
 	})
 }
 
-// countingDecorator counts the requests that passed through the decorated chain.
-type countingDecorator struct {
-	next  Mediator
+// countingSender counts the requests that passed through the decorated dispatch.
+type countingSender struct {
+	next  Sender
 	sends *atomic.Int64
 }
 
-func (d countingDecorator) Send(ctx context.Context, request any) (any, error) {
+func (d countingSender) Send(ctx context.Context, request any) (any, error) {
 	d.sends.Add(1)
 
 	return d.next.Send(ctx, request)
-}
-
-func (d countingDecorator) Publish(ctx context.Context, notifications ...any) error {
-	return d.next.Publish(ctx, notifications...)
 }
 
 func TestNewProxy(t *testing.T) {
@@ -995,8 +1072,8 @@ func TestProxy_Assemble(t *testing.T) {
 		var sends atomic.Int64
 
 		mtr, err := prx.Assemble(
-			WithDecorator(func(next Mediator) Mediator {
-				return countingDecorator{next: next, sends: &sends}
+			WithSendDecorator(func(next Sender) Sender {
+				return countingSender{next: next, sends: &sends}
 			}),
 			WithRequestFunc(
 				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
@@ -1009,7 +1086,7 @@ func TestProxy_Assemble(t *testing.T) {
 		_, err = Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 		mustNoError(t, err)
 
-		// Then — the early holder passes through the decorators too.
+		// Then — the early holder passes through the send decorator too.
 		mustEqual(t, int64(2), sends.Load())
 	})
 

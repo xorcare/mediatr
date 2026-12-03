@@ -217,13 +217,15 @@ repo := NewRepository(medProxy)
 mtr, err := medProxy.Assemble(
 	mediatr.WithRequestFunc(NewOrderHandler(repo).Handle),
 	mediatr.WithNotificationFunc(OnOrderSaved),
-	mediatr.WithDecorator(Recover),
+	mediatr.WithSendDecorator(RecoverSend),
+	mediatr.WithPublishDecorator(RecoverPublish),
 )
 ```
 
-`Assemble` takes the same options as `New`. Whole-mediator decorators wrap the
-published result, and the proxy forwards to them — no dispatch path skips the
-decorators, even from the holders that captured the proxy before the assembly.
+`Assemble` takes the same options as `New`. Send and publish decorators wrap the
+assembled dispatch and publication, and the proxy forwards to them — no dispatch
+path skips the decorators, even from the holders that captured the proxy before
+the assembly.
 
 Until the assembly lands, the dispatch waits for it — `Send` and `Publish` block
 until the single `Assemble` settles — so keep the assembly off the dispatching

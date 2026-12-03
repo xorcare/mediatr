@@ -249,8 +249,11 @@ func ExampleNewProxy() {
 
 				return nil
 			}),
-		mediatr.WithDecorator(func(next mediatr.Mediator) mediatr.Mediator {
-			return auditingMediator{next}
+		mediatr.WithSendDecorator(func(next mediatr.Sender) mediatr.Sender {
+			return auditingSend{next}
+		}),
+		mediatr.WithPublishDecorator(func(next mediatr.Publisher) mediatr.Publisher {
+			return auditingPublish{next}
 		}),
 	)
 	must(err)
@@ -291,20 +294,26 @@ func (r *proxyRepository) Save(ctx context.Context, order proxyOrder) error {
 	return mediatr.Publish(ctx, r.medProxy, proxyOrderSaved{OrderID: order.ID})
 }
 
-// auditingMediator is a whole-mediator decorator: it wraps whatever the proxy
-// forwards to, so even the publications of the early holders pass through it.
-type auditingMediator struct {
-	next mediatr.Mediator
+// auditingSend is a request-dispatch decorator: it wraps whatever the proxy
+// forwards to, so even the Send calls of the early holders pass through it.
+type auditingSend struct {
+	next mediatr.Sender
 }
 
-func (m auditingMediator) Send(ctx context.Context, request any) (any, error) {
+func (a auditingSend) Send(ctx context.Context, request any) (any, error) {
 	fmt.Println("decorator: send")
 
-	return m.next.Send(ctx, request)
+	return a.next.Send(ctx, request)
 }
 
-func (m auditingMediator) Publish(ctx context.Context, notifications ...any) error {
+// auditingPublish is a publication decorator: it wraps the whole publish call —
+// one pass with all the events — wherever it comes from.
+type auditingPublish struct {
+	next mediatr.Publisher
+}
+
+func (a auditingPublish) Publish(ctx context.Context, notifications ...any) error {
 	fmt.Println("decorator: publish")
 
-	return m.next.Publish(ctx, notifications...)
+	return a.next.Publish(ctx, notifications...)
 }
