@@ -4,10 +4,10 @@
 // license that can be found in the LICENSE file.
 //
 
-// Package medrecover provides an interceptor and a middleware for the mediatr
-// pipelines: they turn a handler panic into an error with a stack, keeping it from
-// taking down the caller goroutine. Panics are not divided into "right" and "wrong"
-// ones: any value becomes a *PanicError.
+// Package medrecover provides an interceptor, a middleware, and decorators for the
+// mediatr pipelines: they turn a handler panic into an error with a stack, keeping
+// it from taking down the caller goroutine. Panics are not divided into "right" and
+// "wrong" ones: any value becomes a *PanicError.
 package medrecover
 
 import (
@@ -66,7 +66,7 @@ func Middleware() mediatr.Middleware {
 }
 
 // With registers all medrecover wrappers as one option: the request interceptor,
-// the notification middleware, and Decorate as a mediator wrapper.
+// the notification middleware, and the send and publish decorators.
 //
 //	mtr, err := mediatr.New(
 //	    medrecover.With(),
@@ -76,21 +76,35 @@ func With() mediatr.Option {
 	return mediatr.WithOptions(
 		mediatr.WithInterceptor(Interceptor()),
 		mediatr.WithMiddleware(Middleware()),
-		mediatr.WithDecorator(Decorate),
+		mediatr.WithSendDecorator(DecorateSend),
+		mediatr.WithPublishDecorator(DecoratePublish),
 	)
 }
 
-// Decorate wraps a mediator: a panic in Send/Publish outside the handler pipelines —
-// in outer interceptors and middleware, in other wrappers, in the mediator itself —
-// becomes a *PanicError. This is the last line of defense; pass it to WithDecorator
-// directly:
+// DecorateSend wraps the request dispatch: a panic in Send outside the handler
+// pipeline — in outer interceptors, in other wrappers, in the mediator itself —
+// becomes a *PanicError. This is the last line of defense; pass it to
+// WithSendDecorator directly:
 //
 //	mtr, err := mediatr.New(
-//	    mediatr.WithDecorator(medrecover.Decorate),
+//	    mediatr.WithSendDecorator(medrecover.DecorateSend),
 //	    ...,
 //	)
-func Decorate(next mediatr.Mediator) mediatr.Mediator {
-	return recoveredMediator{next: next}
+func DecorateSend(next mediatr.Sender) mediatr.Sender {
+	return recoveredSender{next: next}
+}
+
+// DecoratePublish wraps the publication: a panic in Publish outside the subscriber
+// pipelines — in outer middleware, in the delivery loop, in other wrappers, in the
+// mediator itself — becomes a *PanicError. This is the last line of defense; pass it
+// to WithPublishDecorator directly:
+//
+//	mtr, err := mediatr.New(
+//	    mediatr.WithPublishDecorator(medrecover.DecoratePublish),
+//	    ...,
+//	)
+func DecoratePublish(next mediatr.Publisher) mediatr.Publisher {
+	return recoveredPublisher{next: next}
 }
 
 // guard runs the call under recover protection. The completed flag distinguishes
@@ -119,20 +133,25 @@ func guard(call func() (any, error)) (result any, err error) {
 	return result, err
 }
 
-// recoveredMediator is a mediator under recover protection.
-type recoveredMediator struct {
-	next mediatr.Mediator
+// recoveredSender is the request dispatch under recover protection.
+type recoveredSender struct {
+	next mediatr.Sender
 }
 
-func (m recoveredMediator) Send(ctx context.Context, request any) (any, error) {
+func (s recoveredSender) Send(ctx context.Context, request any) (any, error) {
 	return guard(func() (any, error) {
-		return m.next.Send(ctx, request)
+		return s.next.Send(ctx, request)
 	})
 }
 
-func (m recoveredMediator) Publish(ctx context.Context, notifications ...any) error {
+// recoveredPublisher is the publication under recover protection.
+type recoveredPublisher struct {
+	next mediatr.Publisher
+}
+
+func (p recoveredPublisher) Publish(ctx context.Context, notifications ...any) error {
 	_, err := guard(func() (any, error) {
-		return nil, m.next.Publish(ctx, notifications...)
+		return nil, p.next.Publish(ctx, notifications...)
 	})
 
 	return err

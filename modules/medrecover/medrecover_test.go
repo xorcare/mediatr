@@ -147,7 +147,7 @@ func TestMiddleware(t *testing.T) {
 func TestWith(t *testing.T) {
 	type orderPlaced struct{ OrderID int }
 
-	t.Run("registers both interceptor and middleware", func(t *testing.T) {
+	t.Run("recovers panics in both directions", func(t *testing.T) {
 		// Given — one option: panics are recovered in requests as well as in notifications.
 		mtr, err := mediatr.New(
 			With(),
@@ -171,12 +171,12 @@ func TestWith(t *testing.T) {
 	})
 }
 
-func TestDecorate(t *testing.T) {
-	t.Run("recovers panic outside handler pipelines", func(t *testing.T) {
+func TestDecorateSend(t *testing.T) {
+	t.Run("recovers panic outside the handler pipeline", func(t *testing.T) {
 		// Given — the OUTER interceptor panics: the medrecover interceptors are
-		// inside and do not see it; the mediator wrapper is the last line of defense.
+		// inside and do not see it; the send decorator is the last line of defense.
 		mtr, err := mediatr.New(
-			mediatr.WithDecorator(Decorate),
+			mediatr.WithSendDecorator(DecorateSend),
 			mediatr.WithInterceptor(
 				func(context.Context, any, mediatr.Handler) (any, error) {
 					panic("outer boom")
@@ -195,11 +195,15 @@ func TestDecorate(t *testing.T) {
 		mustErrorAs(t, err, &panicErr)
 		mustEqual(t, "outer boom", panicErr.Value)
 	})
+}
 
-	t.Run("recovers publish panic outside handler pipelines", func(t *testing.T) {
-		// Given — an outer notification middleware panics.
+func TestDecoratePublish(t *testing.T) {
+	t.Run("recovers panic outside the subscriber pipelines", func(t *testing.T) {
+		// Given — an outer notification middleware panics: the medrecover middleware
+		// is inside and does not see it; the publish decorator is the last line of
+		// defense.
 		mtr, err := mediatr.New(
-			mediatr.WithDecorator(Decorate),
+			mediatr.WithPublishDecorator(DecoratePublish),
 			mediatr.WithMiddleware(
 				func(context.Context, any, mediatr.Next) error { panic("mw boom") }),
 			mediatr.WithNotificationFunc(
