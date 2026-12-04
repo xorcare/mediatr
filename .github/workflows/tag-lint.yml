@@ -1,0 +1,54 @@
+---
+name: tag-lint
+
+on:
+  push:
+    tags:
+      - "**"
+permissions:
+  contents: read
+jobs:
+  tag:
+    name: validate the release tag
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # A release tag is strictly semver-shaped (v<semver> for the core,
+      # modules/<name>/v<semver> for a nested module), is an annotated tag with
+      # the "<library> v<semver>" subject, and is signed: the rulesets block
+      # non-v names and deletions, this check covers the rest.
+      - name: Validate the name, the subject, and the signature
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+
+          echo "$tag" | grep -Eq '^(v|modules/[a-z0-9-]+/v)[0-9]+\.[0-9]+\.[0-9]+$' || {
+            echo "ERROR: bad tag name: $tag"
+            exit 1
+          }
+
+          ref="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}")"
+          type="$(echo "$ref" | jq -r '.object.type')"
+          sha="$(echo "$ref" | jq -r '.object.sha')"
+
+          [ "$type" = "tag" ] || {
+            echo "ERROR: the tag is lightweight: a release tag is annotated"
+            exit 1
+          }
+
+          obj="$(gh api "repos/${GITHUB_REPOSITORY}/git/tags/${sha}")"
+          subject="$(echo "$obj" | jq -r '.message' | head -1)"
+
+          echo "$subject" | grep -Eq '^(mediatr|medrecover) v[0-9]+\.[0-9]+\.[0-9]+$' || {
+            echo "ERROR: bad tag subject: '${subject}'"
+            exit 1
+          }
+
+          [ "$(echo "$obj" | jq -r '.verification.verified')" = "true" ] || {
+            echo "ERROR: the tag signature is not verified"
+            exit 1
+          }
