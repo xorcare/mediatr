@@ -79,19 +79,21 @@ func ExampleSend() {
 	// order id: 42
 }
 
-// Example of an interceptor pipeline: every handler call is wrapped by an interceptor.
-// The first registered one is the outermost; handler takes the request explicitly,
-// so the interceptor may modify it or pass a copy.
-func ExampleSend_withInterceptor() {
+// Example of a send decorator: it wraps the whole dispatch — every Send call passes
+// through it. The first registered one is the outermost; next takes the request
+// explicitly, so the decorator may modify it or pass a copy.
+func ExampleSend_withSendDecorator() {
 	mtr, err := mediatr.New(
-		mediatr.WithInterceptor(
-			func(ctx context.Context, request any, handler mediatr.Handler) (any, error) {
-				fmt.Println("logging: ->", request)
+		mediatr.WithSendDecorator(
+			func(next mediatr.Sender) mediatr.Sender {
+				return decoratorFunc(func(ctx context.Context, request any) (any, error) {
+					fmt.Println("logging: ->", request)
 
-				res, err := handler(ctx, request)
-				fmt.Println("logging: <-", res, err)
+					res, err := next.Send(ctx, request)
+					fmt.Println("logging: <-", res, err)
 
-				return res, err
+					return res, err
+				})
 			}),
 		mediatr.WithRequestFunc(
 			func(context.Context, createOrderCmd) (int, error) {
@@ -316,4 +318,11 @@ func (a auditingPublish) Publish(ctx context.Context, notifications ...any) erro
 	fmt.Println("decorator: publish")
 
 	return a.next.Publish(ctx, notifications...)
+}
+
+// decoratorFunc adapts a function to the mediatr.Sender interface.
+type decoratorFunc func(ctx context.Context, request any) (any, error)
+
+func (f decoratorFunc) Send(ctx context.Context, request any) (any, error) {
+	return f(ctx, request)
 }

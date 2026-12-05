@@ -58,19 +58,6 @@ func (s *stubNotificationHandler) Handle(_ context.Context, n orderNotification)
 	return s.err
 }
 
-// tracingInterceptor is an interceptor stub: it writes before/after marks into a shared log.
-func tracingInterceptor(name string, log *[]string) Interceptor {
-	return func(ctx context.Context, request any, handler Handler) (any, error) {
-		*log = append(*log, name+":before")
-
-		res, err := handler(ctx, request)
-
-		*log = append(*log, name+":after")
-
-		return res, err
-	}
-}
-
 // newMediatorWith returns a mediator with a registered request handler.
 func newMediatorWith[TRequest, TResponse any](
 	t *testing.T,
@@ -179,42 +166,19 @@ func TestMediator_Send(t *testing.T) {
 		mustEmpty(t, handler.calls)
 	})
 
-	t.Run("wraps interceptors in registration order", func(t *testing.T) {
-		// Given
-		var log []string
-
-		mtr, err := New(
-			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "pong"}),
-			WithInterceptor(tracingInterceptor("outer", &log)),
-			WithInterceptor(tracingInterceptor("inner", &log)),
-		)
-		mustNoError(t, err)
-
-		// When
-		res, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
-
-		// Then
-		mustNoError(t, err)
-		mustEqual(t, "pong", res)
-		mustEqual(t, []string{
-			"outer:before",
-			"inner:before",
-			"inner:after",
-			"outer:after",
-		}, log)
-	})
-
-	t.Run("skips handler when interceptor short-circuits", func(t *testing.T) {
-		// Given
+	t.Run("skips handler when decorator short-circuits", func(t *testing.T) {
+		// Given — a send decorator that answers without dispatching.
 		handler := &stubPingHandler{res: "pong"}
 
 		errValidation := errors.New("validation failed")
 
 		mtr, err := New(
 			WithRequestHandler[pingRequest, string](handler),
-			WithInterceptor(
-				func(context.Context, any, Handler) (any, error) {
-					return nil, errValidation
+			WithSendDecorator(
+				func(next Sender) Sender {
+					return senderFunc(func(context.Context, any) (any, error) {
+						return nil, errValidation
+					})
 				}),
 		)
 		mustNoError(t, err)
@@ -227,17 +191,19 @@ func TestMediator_Send(t *testing.T) {
 		mustEmpty(t, handler.calls)
 	})
 
-	t.Run("propagates request to interceptors", func(t *testing.T) {
+	t.Run("propagates request to decorators", func(t *testing.T) {
 		// Given
 		var seen pingRequest
 
 		mtr, err := New(
 			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "pong"}),
-			WithInterceptor(
-				func(_ context.Context, request any, handler Handler) (any, error) {
-					seen = request.(pingRequest)
+			WithSendDecorator(
+				func(next Sender) Sender {
+					return senderFunc(func(ctx context.Context, request any) (any, error) {
+						seen = request.(pingRequest)
 
-					return handler(context.Background(), request)
+						return next.Send(ctx, request)
+					})
 				}),
 		)
 		mustNoError(t, err)
@@ -250,18 +216,20 @@ func TestMediator_Send(t *testing.T) {
 		mustEqual(t, pingRequest{Suffix: "?"}, seen)
 	})
 
-	t.Run("interceptor can replace request with a copy", func(t *testing.T) {
-		// Given — the interceptor modifies the request: the handler receives a copy.
+	t.Run("decorator can replace request with a copy", func(t *testing.T) {
+		// Given — the decorator modifies the request: the handler receives a copy.
 		handler := &stubPingHandler{res: "pong"}
 
 		mtr, err := New(
 			WithRequestHandler[pingRequest, string](handler),
-			WithInterceptor(
-				func(ctx context.Context, request any, handler Handler) (any, error) {
-					req := request.(pingRequest)
-					req.Suffix = req.Suffix + "!"
+			WithSendDecorator(
+				func(next Sender) Sender {
+					return senderFunc(func(ctx context.Context, request any) (any, error) {
+						req := request.(pingRequest)
+						req.Suffix = req.Suffix + "!"
 
-					return handler(ctx, req)
+						return next.Send(ctx, req)
+					})
 				}),
 		)
 		mustNoError(t, err)
@@ -275,13 +243,15 @@ func TestMediator_Send(t *testing.T) {
 		mustEqual(t, []pingRequest{{Suffix: "?!"}}, handler.calls)
 	})
 
-	t.Run("fails when interceptor passes wrong request type", func(t *testing.T) {
-		// Given — the interceptor passed a request of a different type to handler.
+	t.Run("fails when decorator passes wrong request type", func(t *testing.T) {
+		// Given — the decorator passes a request of a different type to the handler.
 		mtr, err := New(
 			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "pong"}),
-			WithInterceptor(
-				func(ctx context.Context, _ any, handler Handler) (any, error) {
-					return handler(ctx, "not a pingRequest")
+			WithSendDecorator(
+				func(next Sender) Sender {
+					return senderFunc(func(ctx context.Context, _ any) (any, error) {
+						return next.Send(ctx, "not a pingRequest")
+					})
 				}),
 		)
 		mustNoError(t, err)
@@ -289,9 +259,9 @@ func TestMediator_Send(t *testing.T) {
 		// When
 		_, err = Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 
-		// Then
-		mustError(t, err)
-		mustContains(t, err.Error(), "unexpected request type")
+		// Then — the lookup runs by the passed type: a foreign type finds no handler.
+		mustErrorIs(t, err, ErrHandlerNotFound)
+		mustContains(t, err.Error(), "string")
 	})
 
 	t.Run("fails when handler is not registered", func(t *testing.T) {
@@ -322,10 +292,6 @@ func TestMediator_Send(t *testing.T) {
 					calls++
 
 					return "pong!", nil
-				}),
-			WithInterceptor(
-				func(ctx context.Context, request any, handler Handler) (any, error) {
-					return handler(ctx, request)
 				}),
 		)
 		mustNoError(t, err)
@@ -588,16 +554,14 @@ func TestNew(t *testing.T) {
 		mustErrorIs(t, errNotificationFunc, ErrNilHandler)
 	})
 
-	t.Run("rejects nil interceptor and middleware", func(t *testing.T) {
+	t.Run("rejects nil middleware", func(t *testing.T) {
 		// Given — nil instead of a pipeline stage is the whole input.
 
-		// When — each pipeline option receives its nil.
-		_, errInterceptor := New(WithInterceptor(nil))
-		_, errMiddleware := New(WithMiddleware(nil))
+		// When
+		_, err := New(WithMiddleware(nil))
 
-		// Then — each option reports its sentinel.
-		mustErrorIs(t, errInterceptor, ErrNilInterceptor)
-		mustErrorIs(t, errMiddleware, ErrNilMiddleware)
+		// Then
+		mustErrorIs(t, err, ErrNilMiddleware)
 	})
 
 	t.Run("rejects duplicate request handler", func(t *testing.T) {
@@ -792,6 +756,13 @@ func recordingSender(name string, log *[]string) func(Sender) Sender {
 	}
 }
 
+// senderFunc adapts a function to the Sender interface.
+type senderFunc func(ctx context.Context, request any) (any, error)
+
+func (f senderFunc) Send(ctx context.Context, request any) (any, error) {
+	return f(ctx, request)
+}
+
 // senderRecorder records its Send pass and forwards to the next sender.
 type senderRecorder struct {
 	name string
@@ -827,30 +798,31 @@ func (r publisherRecorder) Publish(ctx context.Context, notifications ...any) er
 
 func TestWithOptions(t *testing.T) {
 	t.Run("applies grouped options in order", func(t *testing.T) {
-		// Given — a group of interceptors and a handler applied as one option.
+		// Given — a group of middleware and a subscriber applied as one option.
 		var log []string
 
 		mtr, err := New(
 			WithOptions(
-				WithInterceptor(tracingInterceptor("outer", &log)),
-				WithInterceptor(tracingInterceptor("inner", &log)),
-				WithRequestHandler[pingRequest, string](&stubPingHandler{res: "pong"}),
+				WithMiddleware(func(ctx context.Context, _ any, next Next) error {
+					log = append(log, "middleware:before")
+
+					err := next(ctx)
+
+					log = append(log, "middleware:after")
+
+					return err
+				}),
+				WithNotificationHandler(&stubNotificationHandler{}),
 			),
 		)
 		mustNoError(t, err)
 
 		// When
-		res, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
+		err = Publish(context.Background(), mtr, orderNotification{})
 
-		// Then — the group order is preserved: outer is the outermost.
+		// Then — the group applied its options: the middleware wrapped the subscriber.
 		mustNoError(t, err)
-		mustEqual(t, "pong", res)
-		mustEqual(t, []string{
-			"outer:before",
-			"inner:before",
-			"inner:after",
-			"outer:after",
-		}, log)
+		mustEqual(t, []string{"middleware:before", "middleware:after"}, log)
 	})
 
 	t.Run("propagates first sub-option error with its call site", func(t *testing.T) {
@@ -902,7 +874,7 @@ func TestWithSendDecorator(t *testing.T) {
 		mustEqual(t, []string{"first:send", "second:send"}, log)
 	})
 
-	t.Run("wraps the no-handler path, unlike an interceptor", func(t *testing.T) {
+	t.Run("wraps the no-handler path", func(t *testing.T) {
 		// Given — a send wrapper around a mediator without a handler for the type.
 		var log []string
 
@@ -915,7 +887,7 @@ func TestWithSendDecorator(t *testing.T) {
 		// When — a request with no registered handler.
 		_, err = Send[orderNotification, any](context.Background(), mtr, orderNotification{})
 
-		// Then — the wrapper saw the lookup miss; an interceptor never runs here.
+		// Then — the wrapper saw the lookup miss and its ErrHandlerNotFound.
 		mustErrorIs(t, err, ErrHandlerNotFound)
 		mustEqual(t, []string{"outer:send"}, log)
 	})

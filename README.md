@@ -2,8 +2,8 @@
 
 An in-process typed message bus: a request is delivered to exactly one handler, an event
 — to all subscribers, and cross-cutting functionality (logging, metrics, timeouts) is
-taken over by an interceptor pipeline wrapping the handler calls. The library is inspired
-by [MediatR](https://github.com/LuckyPennySoftware/MediatR) (.NET),
+taken over by decorators wrapping the dispatch and middleware wrapping every subscriber.
+The library is inspired by [MediatR](https://github.com/LuckyPennySoftware/MediatR) (.NET),
 [mediatr](https://github.com/adzeitor/mediatr) (Go), and gRPC interceptors.
 
 ```go
@@ -28,8 +28,9 @@ id, err := mediatr.Send[CreateOrder, int](ctx, mtr, CreateOrder{Product: "mug", 
 - **Loose coupling.** The sender knows only the message type; who processes it and how
   is decided by the code assembling the mediator.
 - **Cross-cutting logic outside handlers.** Logging, metrics, and timeouts live in
-  request interceptors and notification middleware, not inside every handler. The first
-  registered one is the outermost; an interceptor may modify the request or pass a copy.
+  send decorators and notification middleware, not inside every handler. The first
+  registered one is the outermost; a decorator sees the whole dispatch — from the
+  context check to the handler call — and may replace the request with a copy.
 - **No global state.** The handler registry lives inside a `Mediator` value and does not
   change after construction, so concurrent use requires no locks.
 - **Replaceability.** The two-method interface (`Send`, `Publish`) is easy to implement
@@ -39,7 +40,7 @@ id, err := mediatr.Send[CreateOrder, int](ctx, mtr, CreateOrder{Product: "mug", 
   construction in `New`; the hot path is a handler lookup by request type, two type
   assertions (request and response), and not a single reflective call. Errors are
   returned as values: sentinel errors checked with `errors.Is`.
-- **`context.Context` everywhere** — passed as is to handlers, interceptors, and
+- **`context.Context` everywhere** — passed as is to handlers, decorators, and
   middleware.
 
 ## Installation
@@ -98,8 +99,8 @@ func main() {
 `WithRequestFunc` infers both type parameters from the function signature. In `Send` the
 types are stated explicitly: the compiler cannot infer the response type from the request
 type (see the package doc comment for details). Construction errors — a nil handler, a
-nil interceptor, a nil middleware, a nil wrapper, a duplicate request type registration —
-are returned from `New`, before the first dispatched message.
+nil middleware, a nil decorator, a duplicate request type registration — are returned
+from `New`, before the first dispatched message.
 
 ## Handler with dependencies
 
@@ -248,20 +249,17 @@ attempt, so a retry requires a new proxy.
   publishing, its error is returned immediately, and the remaining handlers do not run.
 - **Publishing without handlers is a no-op**: a notification does not have to have
   subscribers. `Send` without a handler, unlike `Publish`, returns `ErrHandlerNotFound`.
-- **Interceptor and middleware order**: the first registered one is the outermost;
-  requests and notifications have independent pipelines (`WithInterceptor` /
-  `WithMiddleware`).
-- **Request replacement**: an interceptor may modify the request or pass a copy to
-  `handler` — the type must match the registered one, otherwise a conversion error is
-  returned.
-- **Short circuit**: an uncalled rest-of-pipeline invocation (`handler` for requests,
-  `next` for notifications) cancels the handler and the nested interceptors and
-  middleware; in notifications it skips one subscriber but does not stop the delivery to
-  the others.
+- **Decorator and middleware order**: the first registered one is the outermost;
+  requests and notifications have independent wrappers (`WithSendDecorator` /
+  `WithPublishDecorator` / `WithMiddleware`).
+- **Request replacement**: a send decorator may modify the request or pass a copy to
+  `next` — a foreign type finds no handler, and `Send` returns `ErrHandlerNotFound`.
+- **Short circuit**: an uncalled `next` cancels the handler (requests) or skips one
+  subscriber (notifications) without stopping the delivery to the others.
 - **Notification immutability**: notification middleware uses them only as context; a
   middleware error follows the publish error strategy — fail-fast.
 - **Context cancellation**: `Send`/`Publish` with an already canceled `ctx` never reach
-  the handler; the caller's `ctx` is passed as is to handlers, interceptors, and
+  the handler; the caller's `ctx` is passed as is to handlers, decorators, and
   middleware.
 - **Concurrency**: the mediator is immutable after its assembly — registrations happen
   through `New` options or `Proxy.Assemble`; `Mediator` is safe to use from multiple

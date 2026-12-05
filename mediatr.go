@@ -5,8 +5,8 @@
 //
 
 // Package mediatr is an in-process typed message bus built on generics: requests,
-// notifications, interceptor and middleware pipelines. context.Context is passed as is
-// to every handler, interceptor, and middleware.
+// notifications, middleware and decorator pipelines. context.Context is passed as is
+// to every handler, decorator, and middleware.
 //
 // The library is inspired by
 //   - https://github.com/LuckyPennySoftware/MediatR
@@ -15,16 +15,13 @@
 // Features:
 //   - typed requests with a single handler — Send;
 //   - notifications with multiple handlers — Publish;
-//   - a pipeline of request interceptors for cross-cutting concerns such as logging,
-//     validation, tracing, and transactions — WithInterceptor; an interceptor may
-//     modify the request or replace it with a copy;
 //   - a pipeline of notification middleware around every subscriber — WithMiddleware;
 //     a notification is immutable and middleware uses it only as context;
 //   - wrappers around the assembled dispatch — WithSendDecorator and
 //     WithPublishDecorator; the first registered one is the outermost;
 //   - WithOptions groups options into one — the assembly point for modules
 //     (medrecover.With and similar register all their wrappers with a single call);
-//   - context.Context is passed as is to every handler, interceptor, and middleware.
+//   - context.Context is passed as is to every handler, decorator, and middleware.
 //
 // Streaming requests are not supported.
 //
@@ -63,10 +60,6 @@
 //   - one notification type — any number of handlers; they run sequentially in
 //     option order; the error strategy is fail-fast: the first failing handler stops
 //     the publishing, its error is returned immediately;
-//   - request interceptors (WithInterceptor) run in option order: the first registered
-//     one is the outermost; handler takes the request explicitly, so an interceptor
-//     may modify it or pass a copy — the type must match the registered TRequest;
-//     a handler that is not called is a short circuit;
 //   - notification middleware (WithMiddleware) wraps every handler call: the first
 //     registered one is the outermost; a notification is immutable — middleware uses
 //     it only as context; middleware that skips next skips the handler, and its error
@@ -102,9 +95,6 @@ var (
 
 	// ErrNilHandler is returned when a nil handler is registered.
 	ErrNilHandler = errors.New("mediatr: nil handler")
-
-	// ErrNilInterceptor is returned when a nil interceptor is registered.
-	ErrNilInterceptor = errors.New("mediatr: nil interceptor")
 
 	// ErrNilMiddleware is returned when a nil notification middleware is registered.
 	ErrNilMiddleware = errors.New("mediatr: nil middleware")
@@ -160,20 +150,6 @@ type (
 		notification TNotification,
 	) error
 
-	// Handler invokes the rest of the pipeline (remaining interceptors and the handler)
-	// with the given request and returns the handler response as any. An interceptor
-	// may modify the request or replace it with a copy — the handler receives whatever
-	// is passed to handler; the request type must match the registered one, otherwise
-	// a conversion error is returned. Handler may be left uncalled (a short circuit),
-	// in which case the handler does not run.
-	Handler func(ctx context.Context, request any) (any, error)
-
-	// Interceptor is a request pipeline interceptor around the handler: a function
-	// taking the request and the invocation of the rest of the pipeline. The request
-	// arrives type-erased (any): the concrete type is discovered with a type switch —
-	// Go cannot uniformly store values with different type parameters.
-	Interceptor func(ctx context.Context, request any, handler Handler) (any, error)
-
 	// Next invokes the notification handler; the result is only an error.
 	// The notification is not passed to next: it is immutable, and middleware uses it
 	// only as context.
@@ -202,20 +178,18 @@ func (f NotificationHandlerFunc[TNotification]) Handle(
 }
 
 // Sender is the capability of dispatching a request to the single handler
-// registered for its type. The request passes through the interceptor pipeline
-// assembled around the handler call. Handlers and interceptors are registered
-// through New or Proxy.Assemble options (WithRequestHandler, WithRequestFunc,
-// WithInterceptor).
+// registered for its type. The dispatch passes through the send decorators
+// assembled around the whole invocation. Handlers are registered through New or
+// Proxy.Assemble options (WithRequestHandler, WithRequestFunc).
 //
 // The dispatch operates on type-erased values; the type-safe form is the
 // package-level Send function, which takes any Sender — a component that only
 // sends requests may depend on this capability alone instead of the whole
 // Mediator.
 type Sender interface {
-	// Send dispatches the request to its single handler through the interceptor
-	// pipeline. The request arrives type-erased; an interceptor may modify it or
-	// replace it with a copy of the same type. The type-safe form is the
-	// package-level Send function.
+	// Send dispatches the request to its single handler; the send decorators wrap
+	// the whole invocation. The request arrives type-erased. The type-safe form is
+	// the package-level Send function.
 	Send(ctx context.Context, request any) (any, error)
 }
 
@@ -261,12 +235,11 @@ type (
 type mediator struct {
 	requestHandlers      map[reflect.Type]erasedRequestHandler
 	notificationHandlers map[reflect.Type][]erasedNotificationHandler
-	interceptors         []Interceptor
 	middlewares          []Middleware
 }
 
-// New builds a Mediator with the handlers, interceptors, and middleware given as options.
-// An option error — a nil handler, nil interceptor, nil middleware — stops application
+// New builds a Mediator with the handlers, middleware, and decorators given as options.
+// An option error — a nil handler, nil middleware, nil decorator — stops application
 // and is returned here; a duplicate request type registration yields ErrDuplicateHandler.
 // All of this happens before the first message is sent.
 func New(opts ...Option) (Mediator, error) {
@@ -293,7 +266,6 @@ func (med *mediator) assemble(opts []Option) (Mediator, error) {
 		map[reflect.Type][]erasedNotificationHandler,
 		len(o.notifications),
 	)
-	med.interceptors = o.interceptors
 	med.middlewares = o.middlewares
 
 	for _, reg := range o.requests {
@@ -505,7 +477,7 @@ func (med *mediator) Send(ctx context.Context, request any) (any, error) {
 		return nil, fmt.Errorf("%w: %s", ErrHandlerNotFound, reflect.TypeOf(request))
 	}
 
-	return buildPipeline(handler, med.interceptors)(ctx, request)
+	return handler(ctx, request)
 }
 
 // Publish is the implementation of the Mediator method of the same name.
@@ -537,9 +509,8 @@ func (med *mediator) Publish(ctx context.Context, notifications ...any) error {
 	return nil
 }
 
-// Send dispatches a request to the single registered handler, passing it through
-// the interceptor pipeline; an interceptor may modify the request or replace it with
-// a copy (the type must match the registered one).
+// Send dispatches a request to the single registered handler; the send decorators,
+// if any, wrap the whole invocation.
 //
 //	id, err := mediatr.Send[CreateOrderCommand, int](ctx, mtr, cmd)
 func Send[TRequest, TResponse any](
@@ -615,8 +586,8 @@ func Publish[TNotification any](
 }
 
 // Option configures the mediator at construction (functional options): handlers,
-// interceptors, middleware, and strategies. The order of options defines the order of
-// interceptors, middleware, and notification handlers. An option error stops application
+// middleware, and decorators. The order of options defines the order of middleware,
+// decorators, and notification handlers. An option error stops application
 // of the remaining options and is returned from New with the place the option was
 // created — the file and line of the With* call.
 type Option interface {
@@ -629,8 +600,8 @@ func (f optionFunc) apply(o *options) error { return f(o) }
 
 // WithOptions groups options into one: they are applied in the order given, and the
 // first error stops application. It is intended for modules that collect all their
-// wrappers into a single option — for example, medrecover.With registers the request
-// interceptor, the notification middleware, and both decorators with one call.
+// wrappers into a single option — for example, medrecover.With registers the
+// notification middleware and both decorators with one call.
 //
 //	mtr, err := mediatr.New(
 //	    medrecover.With(),
@@ -688,7 +659,6 @@ type (
 type options struct {
 	requests          []requestRegistration
 	notifications     []notificationRegistration
-	interceptors      []Interceptor
 	middlewares       []Middleware
 	sendDecorators    []func(Sender) Sender
 	publishDecorators []func(Publisher) Publisher
@@ -789,33 +759,6 @@ func WithNotificationFunc[TNotification any](
 	})
 }
 
-// WithInterceptor adds an interceptor to the request pipeline: interceptors wrap every
-// handler call, the first registered one is the outermost, and each next one is nested
-// inside the previous ones. The pipeline is shared by all request types; it does not
-// affect Publish — notifications are wrapped by their own pipeline, see WithMiddleware.
-//
-// For two interceptors A (registered first) and B, a Send call unwinds as follows:
-//
-//	Send -> A -> B -> handler -> return to B -> return to A -> Send response
-//
-// The interceptor may skip handler (a short circuit): then the handler and the nested
-// interceptors do not run, and the returned value becomes the Send response. handler
-// takes the request explicitly — the interceptor may modify it or pass a copy;
-// the request type must match the registered TRequest.
-func WithInterceptor(interceptor Interceptor) Option {
-	created := newCallSite("WithInterceptor")
-
-	return optionFunc(func(o *options) error {
-		if interceptor == nil {
-			return created.at(ErrNilInterceptor)
-		}
-
-		o.interceptors = append(o.interceptors, interceptor)
-
-		return nil
-	})
-}
-
 // WithMiddleware adds middleware to the Publish notification pipeline. As in the request
 // pipeline, the first registered middleware is the outermost, each next one is nested
 // inside the previous ones; the pipeline wraps the call of every notification handler
@@ -845,12 +788,11 @@ func WithMiddleware(middleware Middleware) Option {
 }
 
 // WithSendDecorator wraps the assembled request dispatch: after building the
-// registries and the interceptor pipeline, New passes the Sender through all the
-// wrappers. The first registered one is the outermost, as with interceptors. The
-// wrapper sees the whole Send invocation — the context check, the handler lookup,
-// the pipeline — unlike an interceptor, which wraps the single handler call inside.
-// A wrapper returning nil fails New with an error — that is a programmer error.
-// decorate == nil is rejected with ErrNilDecorator.
+// registries, New passes the Sender through all the wrappers. The first registered
+// one is the outermost. The wrapper sees the whole Send invocation — the context
+// check, the handler lookup, the handler call — and is the single cross-cutting
+// layer of the request path. A wrapper returning nil fails New with an error —
+// that is a programmer error. decorate == nil is rejected with ErrNilDecorator.
 //
 //	mtr, err := mediatr.New(
 //	    mediatr.WithSendDecorator(func(next mediatr.Sender) mediatr.Sender {
@@ -903,37 +845,21 @@ func WithPublishDecorator(decorate func(Publisher) Publisher) Option {
 func wrapRequestHandler[TRequest, TResponse any](
 	handler RequestHandler[TRequest, TResponse],
 ) erasedRequestHandler {
+	// The lookup key is reflect.TypeFor[TRequest], so the request always arrives
+	// of exactly that type: the assertion is an internal invariant, a violation
+	// panics loudly instead of hiding behind an unreachable error path.
 	return func(ctx context.Context, request any) (any, error) {
-		req, ok := request.(TRequest)
-		if !ok {
-			// Reachable when an interceptor passes a request of a different type to handler:
-			// the map key is reflect.TypeFor[TRequest], and Send puts the original request
-			// of exactly that type into the pipeline.
-			var zero TRequest
-
-			return nil, fmt.Errorf("mediatr: unexpected request type %T, want %T", request, zero)
-		}
-
-		return handler.Handle(ctx, req)
+		return handler.Handle(ctx, request.(TRequest))
 	}
 }
 
 func wrapNotificationHandler[TNotification any](
 	handler NotificationHandler[TNotification],
 ) erasedNotificationHandler {
+	// The lookup key is reflect.TypeFor[TNotification]: the same invariant as in
+	// wrapRequestHandler, a violation panics loudly.
 	return func(ctx context.Context, notification any) error {
-		n, ok := notification.(TNotification)
-		if !ok {
-			var zero TNotification
-
-			return fmt.Errorf(
-				"mediatr: unexpected notification type %T, want %T",
-				notification,
-				zero,
-			)
-		}
-
-		return handler.Handle(ctx, n)
+		return handler.Handle(ctx, notification.(TNotification))
 	}
 }
 
@@ -958,22 +884,6 @@ func deliverNotification(
 		next := pipeline
 		pipeline = func(ctx context.Context) error {
 			return middleware(ctx, notification, next)
-		}
-	}
-
-	return pipeline
-}
-
-// buildPipeline assembles the interceptor pipeline around the handler: the request
-// travels through the explicit handler parameter, so an interceptor may modify it
-// or replace it with a copy. Without interceptors the handler is called directly.
-func buildPipeline(handler erasedRequestHandler, interceptors []Interceptor) Handler {
-	pipeline := Handler(handler)
-
-	for _, interceptor := range slices.Backward(interceptors) {
-		next := pipeline
-		pipeline = func(ctx context.Context, request any) (any, error) {
-			return interceptor(ctx, request, next)
 		}
 	}
 
