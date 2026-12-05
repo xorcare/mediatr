@@ -260,7 +260,7 @@ func TestMediator_Send(t *testing.T) {
 		_, err = Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 
 		// Then — the lookup runs by the passed type: a foreign type finds no handler.
-		mustErrorIs(t, err, ErrHandlerNotFound)
+		mustErrorIs(t, err, errHandlerNotFound)
 		mustContains(t, err.Error(), "string")
 	})
 
@@ -273,7 +273,7 @@ func TestMediator_Send(t *testing.T) {
 		_, err = Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 
 		// Then
-		mustErrorIs(t, err, ErrHandlerNotFound)
+		mustErrorIs(t, err, errHandlerNotFound)
 	})
 
 	t.Run("is safe for concurrent use", func(t *testing.T) {
@@ -547,11 +547,11 @@ func TestNew(t *testing.T) {
 		_, errNotification := New(WithNotificationHandler[orderNotification](nil))
 		_, errNotificationFunc := New(WithNotificationFunc[orderNotification](nil))
 
-		// Then — every option reports ErrNilHandler.
-		mustErrorIs(t, errHandler, ErrNilHandler)
-		mustErrorIs(t, errFunc, ErrNilHandler)
-		mustErrorIs(t, errNotification, ErrNilHandler)
-		mustErrorIs(t, errNotificationFunc, ErrNilHandler)
+		// Then — every option reports errNilHandler.
+		mustErrorIs(t, errHandler, errNilHandler)
+		mustErrorIs(t, errFunc, errNilHandler)
+		mustErrorIs(t, errNotification, errNilHandler)
+		mustErrorIs(t, errNotificationFunc, errNilHandler)
 	})
 
 	t.Run("rejects nil middleware", func(t *testing.T) {
@@ -561,7 +561,7 @@ func TestNew(t *testing.T) {
 		_, err := New(WithMiddleware(nil))
 
 		// Then
-		mustErrorIs(t, err, ErrNilMiddleware)
+		mustErrorIs(t, err, errNilMiddleware)
 	})
 
 	t.Run("rejects duplicate request handler", func(t *testing.T) {
@@ -573,7 +573,7 @@ func TestNew(t *testing.T) {
 		_, err := New(first, second)
 
 		// Then — the error names the option and points at the second call.
-		mustErrorIs(t, err, ErrDuplicateHandler)
+		mustErrorIs(t, err, errDuplicateHandler)
 		mustContains(t, err.Error(), "WithRequestHandler created at")
 		mustContains(t, err.Error(), "mediatr_test.go")
 	})
@@ -588,7 +588,7 @@ func TestNew(t *testing.T) {
 		_, err := New(byHandler, byFunc)
 
 		// Then — the duplicate option is named.
-		mustErrorIs(t, err, ErrDuplicateHandler)
+		mustErrorIs(t, err, errDuplicateHandler)
 		mustContains(t, err.Error(), "WithRequestFunc created at")
 	})
 
@@ -600,7 +600,7 @@ func TestNew(t *testing.T) {
 		_, err := New(option)
 
 		// Then — the error text contains the option name and its creation site.
-		mustErrorIs(t, err, ErrNilHandler)
+		mustErrorIs(t, err, errNilHandler)
 		mustContains(t, err.Error(), "WithRequestHandler created at")
 		mustContains(t, err.Error(), "mediatr_test.go")
 	})
@@ -611,7 +611,7 @@ func TestNew(t *testing.T) {
 			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "first"}),
 			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "second"}),
 		)
-		mustErrorIs(t, err, ErrDuplicateHandler)
+		mustErrorIs(t, err, errDuplicateHandler)
 		mustNil(t, mtr)
 
 		// When — the same wiring without the duplicate.
@@ -634,8 +634,8 @@ func TestMediator_Nil(t *testing.T) {
 		errPublish := Publish[orderNotification](context.Background(), nil, orderNotification{})
 
 		// Then — both report the sentinel.
-		mustErrorIs(t, errSend, ErrNilMediator)
-		mustErrorIs(t, errPublish, ErrNilMediator)
+		mustErrorIs(t, errSend, errNilMediator)
+		mustErrorIs(t, errPublish, errNilMediator)
 	})
 }
 
@@ -835,7 +835,7 @@ func TestWithOptions(t *testing.T) {
 		_, err := New(group)
 
 		// Then — the error surfaces with the creation site of the failing option, not of the group.
-		mustErrorIs(t, err, ErrNilHandler)
+		mustErrorIs(t, err, errNilHandler)
 		mustContains(t, err.Error(), "WithRequestHandler created at")
 	})
 
@@ -849,7 +849,7 @@ func TestWithOptions(t *testing.T) {
 		// Then — the empty group assembles a mediator without a single registration.
 		mustNoError(t, err)
 		_, err = Send[pingRequest, string](context.Background(), mtr, pingRequest{})
-		mustErrorIs(t, err, ErrHandlerNotFound)
+		mustErrorIs(t, err, errHandlerNotFound)
 	})
 }
 
@@ -887,8 +887,8 @@ func TestWithSendDecorator(t *testing.T) {
 		// When — a request with no registered handler.
 		_, err = Send[orderNotification, any](context.Background(), mtr, orderNotification{})
 
-		// Then — the wrapper saw the lookup miss and its ErrHandlerNotFound.
-		mustErrorIs(t, err, ErrHandlerNotFound)
+		// Then — the wrapper saw the lookup miss and its errHandlerNotFound.
+		mustErrorIs(t, err, errHandlerNotFound)
 		mustEqual(t, []string{"outer:send"}, log)
 	})
 
@@ -900,7 +900,7 @@ func TestWithSendDecorator(t *testing.T) {
 		_, err := New(decorator)
 
 		// Then
-		mustErrorIs(t, err, ErrNilDecorator)
+		mustErrorIs(t, err, errNilDecorator)
 		mustContains(t, err.Error(), "WithSendDecorator created at")
 	})
 
@@ -977,7 +977,7 @@ func TestWithPublishDecorator(t *testing.T) {
 		_, err := New(decorator)
 
 		// Then
-		mustErrorIs(t, err, ErrNilDecorator)
+		mustErrorIs(t, err, errNilDecorator)
 		mustContains(t, err.Error(), "WithPublishDecorator created at")
 	})
 
@@ -1062,7 +1062,7 @@ func TestProxy_Assemble(t *testing.T) {
 		mustEqual(t, int64(2), sends.Load())
 	})
 
-	t.Run("rejects the second call with ErrAlreadyAssembled", func(t *testing.T) {
+	t.Run("rejects the second call with errAlreadyAssembled", func(t *testing.T) {
 		// Given — a proxy assembled once.
 		prx := NewProxy()
 		_, err := prx.Assemble(WithRequestFunc(
@@ -1074,7 +1074,7 @@ func TestProxy_Assemble(t *testing.T) {
 			func(context.Context, pingRequest) (string, error) { return "second", nil }))
 
 		// Then — the sentinel with the place of the call, the first assembly alive.
-		mustErrorIs(t, err, ErrAlreadyAssembled)
+		mustErrorIs(t, err, errAlreadyAssembled)
 		mustContains(t, err.Error(), "Assemble created at")
 		answer, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
 		mustNoError(t, err)
@@ -1090,7 +1090,7 @@ func TestProxy_Assemble(t *testing.T) {
 
 		// When — a broken second call is rejected by the single-shot guard.
 		_, err = prx.Assemble(WithRequestFunc[pingRequest, string](nil))
-		mustErrorIs(t, err, ErrAlreadyAssembled)
+		mustErrorIs(t, err, errAlreadyAssembled)
 
 		// Then — the first assembly keeps serving.
 		answer, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
@@ -1109,9 +1109,9 @@ func TestProxy_Assemble(t *testing.T) {
 			func(context.Context, pingRequest) (string, error) { return "pong", nil }))
 
 		// Then — the attempt is consumed, the dispatch settles with the failure.
-		mustErrorIs(t, err, ErrAlreadyAssembled)
+		mustErrorIs(t, err, errAlreadyAssembled)
 		_, err = Send[pingRequest, string](context.Background(), prx, pingRequest{})
-		mustErrorIs(t, err, ErrAssemblyFailed)
+		mustErrorIs(t, err, errAssemblyFailed)
 	})
 
 	t.Run("rejects the concurrent second call", func(t *testing.T) {
@@ -1138,7 +1138,7 @@ func TestProxy_Assemble(t *testing.T) {
 				switch {
 				case err == nil:
 					successes.Add(1)
-				case errors.Is(err, ErrAlreadyAssembled):
+				case errors.Is(err, errAlreadyAssembled):
 					rejections.Add(1)
 				default:
 					t.Error(err)
@@ -1153,7 +1153,7 @@ func TestProxy_Assemble(t *testing.T) {
 		mustEqual(t, int64(workers-1), rejections.Load())
 	})
 
-	t.Run("reports ErrNilMediator on a nil receiver", func(t *testing.T) {
+	t.Run("reports errNilMediator on a nil receiver", func(t *testing.T) {
 		// Given — a nil *Proxy.
 		var prx *Proxy
 
@@ -1162,7 +1162,7 @@ func TestProxy_Assemble(t *testing.T) {
 			func(context.Context, pingRequest) (string, error) { return "pong", nil }))
 
 		// Then — the sentinel instead of a panic.
-		mustErrorIs(t, err, ErrNilMediator)
+		mustErrorIs(t, err, errNilMediator)
 	})
 }
 
@@ -1208,7 +1208,7 @@ func TestProxy_Send(t *testing.T) {
 		mustErrorIs(t, err, context.Canceled)
 	})
 
-	t.Run("settles with ErrAssemblyFailed after a failed assembly", func(t *testing.T) {
+	t.Run("settles with errAssemblyFailed after a failed assembly", func(t *testing.T) {
 		// Given — a broken assembly: the attempt is consumed for good.
 		prx := NewProxy()
 		_, err := prx.Assemble(WithRequestFunc[pingRequest, string](nil))
@@ -1218,8 +1218,8 @@ func TestProxy_Send(t *testing.T) {
 		_, err = Send[pingRequest, string](context.Background(), prx, pingRequest{})
 
 		// Then — the wait settles immediately with the sentinel wrapping the cause.
-		mustErrorIs(t, err, ErrAssemblyFailed)
-		mustErrorIs(t, err, ErrNilHandler)
+		mustErrorIs(t, err, errAssemblyFailed)
+		mustErrorIs(t, err, errNilHandler)
 		mustContains(t, err.Error(), "WithRequestFunc created at")
 	})
 
@@ -1238,7 +1238,7 @@ func TestProxy_Send(t *testing.T) {
 		mustEqual(t, "pong", answer)
 	})
 
-	t.Run("reports ErrNilMediator on a nil receiver", func(t *testing.T) {
+	t.Run("reports errNilMediator on a nil receiver", func(t *testing.T) {
 		// Given — a nil *Proxy flowing where a Mediator is expected.
 		var prx *Proxy
 
@@ -1246,7 +1246,7 @@ func TestProxy_Send(t *testing.T) {
 		_, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
 
 		// Then — the sentinel instead of a panic.
-		mustErrorIs(t, err, ErrNilMediator)
+		mustErrorIs(t, err, errNilMediator)
 	})
 }
 
@@ -1283,7 +1283,7 @@ func TestProxy_Publish(t *testing.T) {
 		mustErrorIs(t, err, context.Canceled)
 	})
 
-	t.Run("settles with ErrAssemblyFailed after a failed assembly", func(t *testing.T) {
+	t.Run("settles with errAssemblyFailed after a failed assembly", func(t *testing.T) {
 		// Given — a broken assembly: the attempt is consumed for good.
 		prx := NewProxy()
 		_, err := prx.Assemble(WithRequestFunc[pingRequest, string](nil))
@@ -1293,10 +1293,10 @@ func TestProxy_Publish(t *testing.T) {
 		err = Publish(context.Background(), prx, orderNotification{})
 
 		// Then — the wait settles immediately with the sentinel.
-		mustErrorIs(t, err, ErrAssemblyFailed)
+		mustErrorIs(t, err, errAssemblyFailed)
 	})
 
-	t.Run("reports ErrNilMediator on a nil receiver", func(t *testing.T) {
+	t.Run("reports errNilMediator on a nil receiver", func(t *testing.T) {
 		// Given — a nil *Proxy flowing where a Mediator is expected.
 		var prx *Proxy
 
@@ -1304,7 +1304,7 @@ func TestProxy_Publish(t *testing.T) {
 		err := Publish(context.Background(), prx, orderNotification{})
 
 		// Then — the sentinel instead of a panic.
-		mustErrorIs(t, err, ErrNilMediator)
+		mustErrorIs(t, err, errNilMediator)
 	})
 }
 

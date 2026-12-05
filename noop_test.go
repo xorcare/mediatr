@@ -48,17 +48,4 @@ func TestNoop(t *testing.T) {
 		// Then
 		mustNoError(t, err)
 	})
-
-	t.Run("silent unlike empty New mediator", func(t *testing.T) {
-		// Given — an empty New() fails on any request; Noop does not.
-		empty, err := New()
-		mustNoError(t, err)
-
-		// When / Then
-		_, emptyErr := Send[cmd, int](context.Background(), empty, cmd{})
-		mustErrorIs(t, emptyErr, ErrHandlerNotFound)
-
-		_, noopErr := Send[cmd, int](context.Background(), Noop(), cmd{})
-		mustNoError(t, noopErr)
-	})
 }

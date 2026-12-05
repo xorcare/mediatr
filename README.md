@@ -179,8 +179,7 @@ if err := mtr.Publish(ctx, order.PullEvents()...); err != nil {
 ```
 
 Publishing without subscribers is a no-op: a notification does not have to have handlers.
-A request, unlike a notification, must have one — `Send` without it returns
-`ErrHandlerNotFound`.
+A request, unlike a notification, must have one — `Send` without it fails.
 
 ## Requests without a result
 
@@ -232,28 +231,27 @@ Until the assembly lands, the dispatch waits for it — `Send` and `Publish` blo
 until the single `Assemble` settles — so keep the assembly off the dispatching
 goroutines: a publish from the same goroutine that should have assembled the
 proxy deadlocks. A cancelled context unblocks the wait; a failed assembly
-settles it for good with `ErrAssemblyFailed` wrapping the assembly error.
+settles it for good with the assembly-failure error wrapping the cause.
 `Assemble` is single-shot: exactly one call runs the assembly — concurrent or later
-calls are rejected with `ErrAlreadyAssembled` — and a failed call consumes the
+calls are rejected with the already-assembled error — and a failed call consumes the
 attempt, so a retry requires a new proxy.
 
 ## Semantics and guarantees
 
 - **One request type — exactly one handler.** Two options with the same request type
-  yield `ErrDuplicateHandler` in `New` or `Proxy.Assemble` (this also guards against a
-  response type conflict).
+  fail `New` or `Proxy.Assemble` (this also guards against a response type conflict).
 - **One notification type — any number of handlers**, including several of the same
   type; they run sequentially in option order. `Publish` takes several notifications
   (the generic wrapper — a single type, the method — arbitrary ones). The error strategy
   is **fail-fast** and applies across them too: the first failing handler stops the
   publishing, its error is returned immediately, and the remaining handlers do not run.
 - **Publishing without handlers is a no-op**: a notification does not have to have
-  subscribers. `Send` without a handler, unlike `Publish`, returns `ErrHandlerNotFound`.
+  subscribers. `Send` without a handler, unlike `Publish`, fails.
 - **Decorator and middleware order**: the first registered one is the outermost;
   requests and notifications have independent wrappers (`WithSendDecorator` /
   `WithPublishDecorator` / `WithMiddleware`).
 - **Request replacement**: a send decorator may modify the request or pass a copy to
-  `next` — a foreign type finds no handler, and `Send` returns `ErrHandlerNotFound`.
+  `next` — a foreign type finds no handler, and `Send` fails.
 - **Short circuit**: an uncalled `next` cancels the handler (requests) or skips one
   subscriber (notifications) without stopping the delivery to the others.
 - **Notification immutability**: notification middleware uses them only as context; a

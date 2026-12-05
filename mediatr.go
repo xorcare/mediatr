@@ -55,7 +55,7 @@
 // # Semantics
 //
 //   - one request type — exactly one handler; a duplicate registration (two options
-//     with the same request type) yields ErrDuplicateHandler in New (this also guards
+//     with the same request type) makes New fail (this also guards
 //     against conflicting response types);
 //   - one notification type — any number of handlers; they run sequentially in
 //     option order; the error strategy is fail-fast: the first failing handler stops
@@ -69,7 +69,7 @@
 //     registered one is the outermost; a wrapper returning nil fails the assembly;
 //   - publishing a notification or event with no registered handlers is a no-op:
 //     a notification does not have to have subscribers. A request without a handler,
-//     unlike a notification, yields ErrHandlerNotFound.
+//     unlike a notification, fails with an error.
 package mediatr
 
 import (
@@ -83,36 +83,39 @@ import (
 	"sync/atomic"
 )
 
-// Errors returned by the public API of the package. Check with errors.Is.
+// The sentinels are unexported on purpose: the library does not commit to a
+// public errors.Is surface yet. The in-package tests assert through the
+// identifiers; the callers observe the error values.
 var (
-	// ErrHandlerNotFound is returned when no handler is registered for a request type.
-	// Notifications without handlers are a no-op and never return this error.
-	ErrHandlerNotFound = errors.New("mediatr: handler not registered")
+	// errHandlerNotFound is returned when no handler is registered for a request
+	// type. Notifications without handlers are a no-op and never return this error.
+	errHandlerNotFound = errors.New("mediatr: handler not registered")
 
-	// ErrDuplicateHandler is returned when a handler is registered twice for the same
-	// request type.
-	ErrDuplicateHandler = errors.New("mediatr: handler already registered")
+	// errDuplicateHandler is returned when a handler is registered twice for the
+	// same request type.
+	errDuplicateHandler = errors.New("mediatr: handler already registered")
 
-	// ErrNilHandler is returned when a nil handler is registered.
-	ErrNilHandler = errors.New("mediatr: nil handler")
+	// errNilHandler is returned when a nil handler is registered.
+	errNilHandler = errors.New("mediatr: nil handler")
 
-	// ErrNilMiddleware is returned when a nil notification middleware is registered.
-	ErrNilMiddleware = errors.New("mediatr: nil middleware")
+	// errNilMiddleware is returned when a nil notification middleware is registered.
+	errNilMiddleware = errors.New("mediatr: nil middleware")
 
-	// ErrNilDecorator is returned when a nil send or publish decorator is registered.
-	ErrNilDecorator = errors.New("mediatr: nil decorator")
+	// errNilDecorator is returned when a nil send or publish decorator is
+	// registered.
+	errNilDecorator = errors.New("mediatr: nil decorator")
 
-	// ErrNilMediator is returned when the Mediator (interface) is nil.
-	ErrNilMediator = errors.New("mediatr: nil mediator")
+	// errNilMediator is returned when the Mediator (interface) is nil.
+	errNilMediator = errors.New("mediatr: nil mediator")
 
-	// ErrAssemblyFailed is returned when a proxy whose single assembly failed is
+	// errAssemblyFailed is returned when a proxy whose single assembly failed is
 	// dispatched: the wait of every dispatch settles with it, wrapping the
 	// assembly error.
-	ErrAssemblyFailed = errors.New("mediatr: the proxy assembly failed")
+	errAssemblyFailed = errors.New("mediatr: the proxy assembly failed")
 
-	// ErrAlreadyAssembled is returned when a proxy that has been assembled already
+	// errAlreadyAssembled is returned when a proxy that has been assembled already
 	// is assembled again.
-	ErrAlreadyAssembled = errors.New("mediatr: mediator is already assembled")
+	errAlreadyAssembled = errors.New("mediatr: mediator is already assembled")
 )
 
 type (
@@ -178,7 +181,8 @@ func (f NotificationHandlerFunc[TNotification]) Handle(
 }
 
 // Sender is the capability of dispatching a request to the single handler
-// registered for its type. The dispatch passes through the send decorators
+// registered for its type; a missing handler fails the dispatch. The dispatch
+// passes through the send decorators
 // assembled around the whole invocation. Handlers are registered through New or
 // Proxy.Assemble options (WithRequestHandler, WithRequestFunc).
 //
@@ -240,7 +244,7 @@ type mediator struct {
 
 // New builds a Mediator with the handlers, middleware, and decorators given as options.
 // An option error — a nil handler, nil middleware, nil decorator — stops application
-// and is returned here; a duplicate request type registration yields ErrDuplicateHandler.
+// and is returned here; a duplicate request type registration fails the assembly.
 // All of this happens before the first message is sent.
 func New(opts ...Option) (Mediator, error) {
 	return (&mediator{}).assemble(opts)
@@ -270,7 +274,7 @@ func (med *mediator) assemble(opts []Option) (Mediator, error) {
 
 	for _, reg := range o.requests {
 		if _, dup := med.requestHandlers[reg.key]; dup {
-			return nil, reg.site.at(fmt.Errorf("%w: %s", ErrDuplicateHandler, reg.key))
+			return nil, reg.site.at(fmt.Errorf("%w: %s", errDuplicateHandler, reg.key))
 		}
 
 		med.requestHandlers[reg.key] = reg.handler
@@ -336,16 +340,16 @@ func (d decoratedMediator) Publish(ctx context.Context, notifications ...any) er
 // context value involved.
 //
 // Assemble is single-shot: exactly one invocation runs the assembly, and every other
-// invocation — concurrent or later — returns ErrAlreadyAssembled carrying the place
+// invocation — concurrent or later — fails with the already-assembled error, carrying
+// the place
 // of its own call. A failed invocation counts as the one attempt: the proxy stays
 // // unassembled, and a retry requires a new proxy. Send and publish decorators wrap
 // the assembled directions, and the proxy forwards to them as well: no dispatch
 // path skips the decorators, not even the dispatches of the holders that captured
 // the proxy before the assembly. Until the assembly lands, the dispatch waits for it —
 // Send and Publish alike — and ctx cancellation unblocks the wait; a failed
-// assembly settles every wait with the assembly error wrapped in
-// ErrAssemblyFailed. A Proxy is created with NewProxy only: the zero value is not
-// a working proxy.
+// assembly settles every wait with the assembly-failure error wrapping the cause.
+// A Proxy is created with NewProxy only: the zero value is not a working proxy.
 type Proxy struct {
 	once    sync.Once
 	inner   atomic.Pointer[dispatchTarget] // nil until the first Assemble
@@ -380,19 +384,20 @@ func NewProxy() *Proxy {
 // It returns the direct handle to the assembled mediator; the proxy stays valid and
 // forwards to it, so the returned value may be discarded. Assemble is a single-shot
 // assembly-phase call: exactly one invocation runs the assembly — concurrent or
-// later invocations return ErrAlreadyAssembled carrying the place of their own
+// later invocations fail with the already-assembled error carrying the place of
+// their own
 // call — and a failed invocation consumes the attempt, so a retry requires a new
 // proxy.
 func (p *Proxy) Assemble(opts ...Option) (Mediator, error) {
 	if p == nil {
-		return nil, ErrNilMediator
+		return nil, errNilMediator
 	}
 
 	created := newCallSite("Assemble")
 
 	var (
 		wrapped Mediator
-		err     = ErrAlreadyAssembled
+		err     = errAlreadyAssembled
 	)
 
 	p.once.Do(func() {
@@ -417,10 +422,10 @@ func (p *Proxy) Assemble(opts ...Option) (Mediator, error) {
 
 // Send is the implementation of the Mediator method of the same name: the dispatch
 // waits for the assembly and then forwards to it. A typed-nil proxy reports
-// ErrNilMediator; a cancelled context unblocks the wait with its error.
+// the nil mediator error; a cancelled context unblocks the wait with its error.
 func (p *Proxy) Send(ctx context.Context, request any) (any, error) {
 	if p == nil {
-		return nil, ErrNilMediator
+		return nil, errNilMediator
 	}
 
 	target, err := p.await(ctx)
@@ -433,10 +438,10 @@ func (p *Proxy) Send(ctx context.Context, request any) (any, error) {
 
 // Publish is the implementation of the Mediator method of the same name: the dispatch
 // waits for the assembly and then forwards to it. A typed-nil proxy reports
-// ErrNilMediator; a cancelled context unblocks the wait with its error.
+// the nil mediator error; a cancelled context unblocks the wait with its error.
 func (p *Proxy) Publish(ctx context.Context, notifications ...any) error {
 	if p == nil {
-		return ErrNilMediator
+		return errNilMediator
 	}
 
 	target, err := p.await(ctx)
@@ -460,7 +465,7 @@ func (p *Proxy) await(ctx context.Context) (*dispatchTarget, error) {
 	case <-p.ready:
 		return p.inner.Load(), nil
 	case <-p.fail:
-		return nil, fmt.Errorf("%w: %w", ErrAssemblyFailed, p.failErr)
+		return nil, fmt.Errorf("%w: %w", errAssemblyFailed, p.failErr)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -474,7 +479,7 @@ func (med *mediator) Send(ctx context.Context, request any) (any, error) {
 
 	handler, ok := med.requestHandlers[reflect.TypeOf(request)]
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", ErrHandlerNotFound, reflect.TypeOf(request))
+		return nil, fmt.Errorf("%w: %s", errHandlerNotFound, reflect.TypeOf(request))
 	}
 
 	return handler(ctx, request)
@@ -520,7 +525,7 @@ func Send[TRequest, TResponse any](
 ) (TResponse, error) {
 	var zero TResponse
 	if sender == nil {
-		return zero, ErrNilMediator
+		return zero, errNilMediator
 	}
 
 	result, err := sender.Send(ctx, request)
@@ -537,9 +542,9 @@ func Send[TRequest, TResponse any](
 		if !ok {
 			// Reachable through a caller mistake: the (TRequest, TResponse) pair is fixed
 			// by the registration option, but the caller states TResponse in Send
-			// independently — a mismatch is caught here. ErrDuplicateHandler in New also
-			// guards against conflicting response types between handlers, but not against
-			// a mistake on the sender side.
+			// independently — a mismatch is caught here. The duplicate registration
+			// guard in New also protects against conflicting response types between
+			// handlers, but not against a mistake on the sender side.
 			return zero, fmt.Errorf(
 				"mediatr: handler for %T returned %T, want %T",
 				request,
@@ -569,7 +574,7 @@ func Publish[TNotification any](
 	notification ...TNotification,
 ) error {
 	if publisher == nil {
-		return ErrNilMediator
+		return errNilMediator
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -674,7 +679,7 @@ func WithRequestHandler[TRequest, TResponse any](
 
 	return optionFunc(func(o *options) error {
 		if handler == nil {
-			return created.at(ErrNilHandler)
+			return created.at(errNilHandler)
 		}
 
 		o.requests = append(o.requests, requestRegistration{
@@ -699,7 +704,7 @@ func WithRequestFunc[TRequest, TResponse any](
 
 	return optionFunc(func(o *options) error {
 		if fn == nil {
-			return created.at(ErrNilHandler)
+			return created.at(errNilHandler)
 		}
 
 		o.requests = append(o.requests, requestRegistration{
@@ -724,7 +729,7 @@ func WithNotificationHandler[TNotification any](
 
 	return optionFunc(func(o *options) error {
 		if handler == nil {
-			return created.at(ErrNilHandler)
+			return created.at(errNilHandler)
 		}
 
 		o.notifications = append(o.notifications, notificationRegistration{
@@ -745,7 +750,7 @@ func WithNotificationFunc[TNotification any](
 
 	return optionFunc(func(o *options) error {
 		if fn == nil {
-			return created.at(ErrNilHandler)
+			return created.at(errNilHandler)
 		}
 
 		o.notifications = append(o.notifications, notificationRegistration{
@@ -778,7 +783,7 @@ func WithMiddleware(middleware Middleware) Option {
 
 	return optionFunc(func(o *options) error {
 		if middleware == nil {
-			return created.at(ErrNilMiddleware)
+			return created.at(errNilMiddleware)
 		}
 
 		o.middlewares = append(o.middlewares, middleware)
@@ -792,7 +797,7 @@ func WithMiddleware(middleware Middleware) Option {
 // one is the outermost. The wrapper sees the whole Send invocation — the context
 // check, the handler lookup, the handler call — and is the single cross-cutting
 // layer of the request path. A wrapper returning nil fails New with an error —
-// that is a programmer error. decorate == nil is rejected with ErrNilDecorator.
+// that is a programmer error. A nil decorate is rejected with an error.
 //
 //	mtr, err := mediatr.New(
 //	    mediatr.WithSendDecorator(func(next mediatr.Sender) mediatr.Sender {
@@ -805,7 +810,7 @@ func WithSendDecorator(decorate func(Sender) Sender) Option {
 
 	return optionFunc(func(o *options) error {
 		if decorate == nil {
-			return created.at(ErrNilDecorator)
+			return created.at(errNilDecorator)
 		}
 
 		o.sendDecorators = append(o.sendDecorators, decorate)
@@ -820,7 +825,7 @@ func WithSendDecorator(decorate func(Sender) Sender) Option {
 // wrapper sees the whole Publish invocation — one call with all the notifications,
 // the delivery loop, the pipelines — unlike a middleware, which wraps every
 // subscriber call separately. A wrapper returning nil fails New with an error —
-// that is a programmer error. decorate == nil is rejected with ErrNilDecorator.
+// that is a programmer error. A nil decorate is rejected with an error.
 //
 //	mtr, err := mediatr.New(
 //	    mediatr.WithPublishDecorator(func(next mediatr.Publisher) mediatr.Publisher {
@@ -833,7 +838,7 @@ func WithPublishDecorator(decorate func(Publisher) Publisher) Option {
 
 	return optionFunc(func(o *options) error {
 		if decorate == nil {
-			return created.at(ErrNilDecorator)
+			return created.at(errNilDecorator)
 		}
 
 		o.publishDecorators = append(o.publishDecorators, decorate)
