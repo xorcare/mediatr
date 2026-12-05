@@ -24,11 +24,11 @@ type orderPlaced struct {
 	OrderID int
 }
 
-func TestInterceptor(t *testing.T) {
+func TestDecorateSendRecovery(t *testing.T) {
 	t.Run("converts handler panic to PanicError", func(t *testing.T) {
 		// Given
 		mtr, err := mediatr.New(
-			mediatr.WithInterceptor(Interceptor()),
+			mediatr.WithSendDecorator(DecorateSend),
 			mediatr.WithRequestFunc(
 				func(context.Context, pingRequest) (string, error) {
 					panic("boom")
@@ -51,7 +51,7 @@ func TestInterceptor(t *testing.T) {
 	t.Run("converts runtime error panic", func(t *testing.T) {
 		// Given — a write into a nil map: a panic with a runtime.Error.
 		mtr, err := mediatr.New(
-			mediatr.WithInterceptor(Interceptor()),
+			mediatr.WithSendDecorator(DecorateSend),
 			mediatr.WithRequestFunc(
 				func(context.Context, pingRequest) (string, error) {
 					var m map[string]int
@@ -81,7 +81,7 @@ func TestInterceptor(t *testing.T) {
 		errTarget := errors.New("root cause")
 
 		mtr, err := mediatr.New(
-			mediatr.WithInterceptor(Interceptor()),
+			mediatr.WithSendDecorator(DecorateSend),
 			mediatr.WithRequestFunc(
 				func(context.Context, pingRequest) (string, error) {
 					panic(fmt.Errorf("wrapped: %w", errTarget))
@@ -99,7 +99,7 @@ func TestInterceptor(t *testing.T) {
 	t.Run("passes successful call through", func(t *testing.T) {
 		// Given
 		mtr, err := mediatr.New(
-			mediatr.WithInterceptor(Interceptor()),
+			mediatr.WithSendDecorator(DecorateSend),
 			mediatr.WithRequestFunc(
 				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
 		)
@@ -173,13 +173,13 @@ func TestWith(t *testing.T) {
 
 func TestDecorateSend(t *testing.T) {
 	t.Run("recovers panic outside the handler pipeline", func(t *testing.T) {
-		// Given — the OUTER interceptor panics: the medrecover interceptors are
-		// inside and do not see it; the send decorator is the last line of defense.
+		// Given — an INNER decorator panics: the medrecover decorator is outside
+		// and is the last line of defense.
 		mtr, err := mediatr.New(
 			mediatr.WithSendDecorator(DecorateSend),
-			mediatr.WithInterceptor(
-				func(context.Context, any, mediatr.Handler) (any, error) {
-					panic("outer boom")
+			mediatr.WithSendDecorator(
+				func(next mediatr.Sender) mediatr.Sender {
+					return panickingSender{}
 				}),
 			mediatr.WithRequestFunc(
 				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
@@ -220,4 +220,11 @@ func TestDecoratePublish(t *testing.T) {
 		mustErrorAs(t, err, &panicErr)
 		mustEqual(t, "mw boom", panicErr.Value)
 	})
+}
+
+// panickingSender panics on every dispatch: an inner layer of the send chain.
+type panickingSender struct{}
+
+func (panickingSender) Send(context.Context, any) (any, error) {
+	panic("outer boom")
 }
