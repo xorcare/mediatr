@@ -572,9 +572,10 @@ func TestNew(t *testing.T) {
 		// When
 		_, err := New(first, second)
 
-		// Then — the error names the option and points at the second call.
+		// Then — the error points at both the first and the duplicate call.
 		mustErrorIs(t, err, errDuplicateHandler)
-		mustContains(t, err.Error(), "WithRequestHandler created at")
+		mustContains(t, err.Error(), "first: WithRequestHandler created at")
+		mustContains(t, err.Error(), "duplicate: WithRequestHandler created at")
 		mustContains(t, err.Error(), "mediatr_test.go")
 	})
 
@@ -587,9 +588,10 @@ func TestNew(t *testing.T) {
 		// When
 		_, err := New(byHandler, byFunc)
 
-		// Then — the duplicate option is named.
+		// Then — both options are named with their places.
 		mustErrorIs(t, err, errDuplicateHandler)
-		mustContains(t, err.Error(), "WithRequestFunc created at")
+		mustContains(t, err.Error(), "first: WithRequestHandler created at")
+		mustContains(t, err.Error(), "duplicate: WithRequestFunc created at")
 	})
 
 	t.Run("includes option creation site in error", func(t *testing.T) {

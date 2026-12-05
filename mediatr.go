@@ -272,11 +272,20 @@ func (med *mediator) assemble(opts []Option) (Mediator, error) {
 	)
 	med.middlewares = o.middlewares
 
+	firstSites := make(map[reflect.Type]callSite, len(o.requests))
+
 	for _, reg := range o.requests {
-		if _, dup := med.requestHandlers[reg.key]; dup {
-			return nil, reg.site.at(fmt.Errorf("%w: %s", errDuplicateHandler, reg.key))
+		if first, dup := firstSites[reg.key]; dup {
+			return nil, fmt.Errorf(
+				"%w: %s (first: %s created at %s:%d, duplicate: %s created at %s:%d)",
+				errDuplicateHandler,
+				reg.key,
+				first.name, first.file, first.line,
+				reg.site.name, reg.site.file, reg.site.line,
+			)
 		}
 
+		firstSites[reg.key] = reg.site
 		med.requestHandlers[reg.key] = reg.handler
 	}
 
