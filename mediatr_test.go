@@ -1357,3 +1357,374 @@ func TestProxyConcurrentDispatch(t *testing.T) {
 		mustEqual(t, "pong", answer)
 	})
 }
+
+func TestWithError(t *testing.T) {
+	t.Run("a nil error is a no-op", func(t *testing.T) {
+		// Given — an error option carrying nothing.
+
+		// When
+		mtr, err := New(
+			WithError(nil),
+			WithRequestFunc(
+				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
+		)
+
+		// Then — the assembly succeeds; the paired option applied.
+		mustNoError(t, err)
+
+		answer, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
+		mustNoError(t, err)
+		mustEqual(t, "pong", answer)
+	})
+
+	t.Run("fails the assembly with the carried error", func(t *testing.T) {
+		// Given — an option carrying nothing but an error.
+		errBoom := errors.New("boom")
+
+		// When
+		_, err := New(
+			WithError(errBoom),
+			WithRequestFunc(
+				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
+		)
+
+		// Then — the assembly fails with the place the option was created at;
+		// the paired option never applied.
+		mustErrorIs(t, err, errBoom)
+		mustContains(t, err.Error(), "WithError created at")
+	})
+}
+
+func TestWithOrError(t *testing.T) {
+	t.Run("passes the option through when err is nil", func(t *testing.T) {
+		// Given — a single option as a one-element group, paired with a nil error.
+		option := WithRequestFunc(
+			func(context.Context, pingRequest) (string, error) { return "pong", nil })
+
+		// When
+		mtr, err := New(WithOrError([]Option{option}, nil))
+
+		// Then — the option applied as-is.
+		mustNoError(t, err)
+
+		answer, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
+		mustNoError(t, err)
+		mustEqual(t, "pong", answer)
+	})
+
+	t.Run("fails the assembly when err is not nil", func(t *testing.T) {
+		// Given — an option paired with a non-nil error.
+		option := WithRequestFunc(
+			func(context.Context, pingRequest) (string, error) { return "pong", nil })
+		errBoom := errors.New("boom")
+
+		// When
+		mtr, err := New(WithOrError([]Option{option}, errBoom))
+
+		// Then — the assembly fails with the place WithOrError was called at;
+		// the option never applied.
+		mustErrorIs(t, err, errBoom)
+		mustContains(t, err.Error(), "WithOrError created at")
+		mustNil(t, mtr)
+	})
+
+	t.Run("applies a group of options", func(t *testing.T) {
+		// Given — two options as one slice paired with a nil error.
+		options := []Option{
+			WithRequestFunc(
+				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
+			WithNotificationFunc(
+				func(context.Context, orderNotification) error { return nil }),
+		}
+
+		// When
+		mtr, err := New(WithOrError(options, nil))
+
+		// Then — every option of the group applied.
+		mustNoError(t, err)
+
+		answer, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
+		mustNoError(t, err)
+		mustEqual(t, "pong", answer)
+		mustNoError(t, Publish(context.Background(), mtr, orderNotification{}))
+	})
+
+	t.Run("registers a middleware", func(t *testing.T) {
+		// Given — a middleware paired with a nil error.
+		var calls int
+
+		mw := func(ctx context.Context, notification any, next Next) error {
+			calls++
+
+			return next(ctx)
+		}
+
+		// When
+		mtr, err := New(
+			WithOrError(mw, nil),
+			WithNotificationFunc(
+				func(context.Context, orderNotification) error { return nil }),
+		)
+
+		// Then — the middleware wraps the delivery.
+		mustNoError(t, err)
+		mustNoError(t, Publish(context.Background(), mtr, orderNotification{}))
+		mustEqual(t, 1, calls)
+	})
+
+	t.Run("registers a send decorator", func(t *testing.T) {
+		// Given — a send decorator paired with a nil error.
+		var calls int
+
+		dec := func(next Sender) Sender {
+			return senderFunc(func(ctx context.Context, request any) (any, error) {
+				calls++
+
+				return next.Send(ctx, request)
+			})
+		}
+
+		// When
+		mtr, err := New(
+			WithOrError(dec, nil),
+			WithRequestFunc(
+				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
+		)
+
+		// Then — the decorator wraps the dispatch.
+		mustNoError(t, err)
+
+		_, err = Send[pingRequest, string](context.Background(), mtr, pingRequest{})
+		mustNoError(t, err)
+		mustEqual(t, 1, calls)
+	})
+
+	t.Run("passes a fallible constructor through", func(t *testing.T) {
+		// Given
+		wantErr := errors.New("boom")
+		newLogging := func() (Middleware, error) {
+			return nil, wantErr
+		}
+
+		// When
+		_, gotErr := New(WithOrError(newLogging()))
+
+		// Then
+		mustError(t, gotErr)
+		mustErrorIs(t, gotErr, wantErr)
+	})
+
+	t.Run("registers a publish decorator", func(t *testing.T) {
+		// Given — a publish decorator paired with a nil error.
+		var calls int
+
+		dec := func(next Publisher) Publisher {
+			return publisherFunc(func(ctx context.Context, notifications ...any) error {
+				calls++
+
+				return next.Publish(ctx, notifications...)
+			})
+		}
+
+		// When
+		mtr, err := New(
+			WithOrError(dec, nil),
+			WithNotificationFunc(
+				func(context.Context, orderNotification) error { return nil }),
+		)
+
+		// Then — the decorator wraps the publication.
+		mustNoError(t, err)
+		mustNoError(t, Publish(context.Background(), mtr, orderNotification{}))
+		mustEqual(t, 1, calls)
+	})
+}
+
+// publisherFunc adapts a function to the Publisher interface.
+type publisherFunc func(ctx context.Context, notifications ...any) error
+
+func (f publisherFunc) Publish(ctx context.Context, notifications ...any) error {
+	return f(ctx, notifications...)
+}
+
+func TestWithRequestHandlerOrError(t *testing.T) {
+	t.Run("registers the handler when err is nil", func(t *testing.T) {
+		// Given — a handler function paired with a nil error.
+		fn := RequestHandlerFunc[pingRequest, string](
+			func(context.Context, pingRequest) (string, error) { return "pong", nil })
+
+		// When
+		mtr, err := New(WithRequestHandlerOrError(fn, nil))
+
+		// Then — the Func form registered: it implements RequestHandler.
+		mustNoError(t, err)
+
+		answer, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
+		mustNoError(t, err)
+		mustEqual(t, "pong", answer)
+	})
+
+	t.Run("fails the assembly when err is not nil", func(t *testing.T) {
+		// Given — a handler paired with a non-nil error.
+		handler := &stubPingHandler{res: "pong"}
+		errBoom := errors.New("boom")
+
+		// When
+		mtr, err := New(WithRequestHandlerOrError[pingRequest, string](handler, errBoom))
+
+		// Then — the assembly fails with the place the option was created at.
+		mustErrorIs(t, err, errBoom)
+		mustContains(t, err.Error(), "WithRequestHandlerOrError created at")
+		mustNil(t, mtr)
+	})
+
+	t.Run("passes a fallible constructor through", func(t *testing.T) {
+		// Given
+		wantErr := errors.New("boom")
+		newHandlePing := func() (RequestHandler[pingRequest, string], error) {
+			return nil, wantErr
+		}
+
+		// When
+		_, gotErr := New(WithRequestHandlerOrError(newHandlePing()))
+
+		// Then
+		mustError(t, gotErr)
+		mustErrorIs(t, gotErr, wantErr)
+	})
+}
+
+func TestWithNotificationHandlerOrError(t *testing.T) {
+	t.Run("registers the handler when err is nil", func(t *testing.T) {
+		// Given — a handler function paired with a nil error.
+		fn := NotificationHandlerFunc[orderNotification](
+			func(context.Context, orderNotification) error { return nil })
+
+		// When
+		mtr, err := New(WithNotificationHandlerOrError(fn, nil))
+
+		// Then — the Func form registered.
+		mustNoError(t, err)
+		mustNoError(t, Publish(context.Background(), mtr, orderNotification{}))
+	})
+
+	t.Run("fails the assembly when err is not nil", func(t *testing.T) {
+		// Given — a handler paired with a non-nil error.
+		handler := &stubNotificationHandler{}
+		errBoom := errors.New("boom")
+
+		// When
+		mtr, err := New(WithNotificationHandlerOrError[orderNotification](handler, errBoom))
+
+		// Then — the assembly fails with the place the option was created at.
+		mustErrorIs(t, err, errBoom)
+		mustContains(t, err.Error(), "WithNotificationHandlerOrError created at")
+		mustNil(t, mtr)
+	})
+
+	t.Run("passes a fallible constructor through", func(t *testing.T) {
+		// Given
+		wantErr := errors.New("boom")
+		newHandleOrder := func() (NotificationHandler[orderNotification], error) {
+			return nil, wantErr
+		}
+
+		// When
+		_, gotErr := New(WithNotificationHandlerOrError(newHandleOrder()))
+
+		// Then
+		mustError(t, gotErr)
+		mustErrorIs(t, gotErr, wantErr)
+	})
+}
+
+func TestWithRequestFuncOrError(t *testing.T) {
+	t.Run("registers the function when err is nil", func(t *testing.T) {
+		// Given — a handler function paired with a nil error.
+		fn := func(context.Context, pingRequest) (string, error) { return "pong", nil }
+
+		// When — both type parameters are inferred from the signature.
+		mtr, err := New(WithRequestFuncOrError(fn, nil))
+
+		// Then
+		mustNoError(t, err)
+
+		answer, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
+		mustNoError(t, err)
+		mustEqual(t, "pong", answer)
+	})
+
+	t.Run("fails the assembly when err is not nil", func(t *testing.T) {
+		// Given — a handler function paired with a non-nil error.
+		errBoom := errors.New("boom")
+
+		// When
+		mtr, err := New(WithRequestFuncOrError(
+			func(context.Context, pingRequest) (string, error) { return "pong", nil },
+			errBoom))
+
+		// Then — the assembly fails with the place the option was created at.
+		mustErrorIs(t, err, errBoom)
+		mustContains(t, err.Error(), "WithRequestFuncOrError created at")
+		mustNil(t, mtr)
+	})
+
+	t.Run("passes a fallible constructor through", func(t *testing.T) {
+		// Given
+		wantErr := errors.New("boom")
+		newHandlePing := func() (func(context.Context, pingRequest) (string, error), error) {
+			return nil, wantErr
+		}
+
+		// When
+		_, gotErr := New(WithRequestFuncOrError(newHandlePing()))
+
+		// Then
+		mustError(t, gotErr)
+		mustErrorIs(t, gotErr, wantErr)
+	})
+}
+
+func TestWithNotificationFuncOrError(t *testing.T) {
+	t.Run("registers the function when err is nil", func(t *testing.T) {
+		// Given — a handler function paired with a nil error.
+		fn := func(context.Context, orderNotification) error { return nil }
+
+		// When — the type parameter is inferred from the signature.
+		mtr, err := New(WithNotificationFuncOrError(fn, nil))
+
+		// Then
+		mustNoError(t, err)
+		mustNoError(t, Publish(context.Background(), mtr, orderNotification{}))
+	})
+
+	t.Run("fails the assembly when err is not nil", func(t *testing.T) {
+		// Given — a handler function paired with a non-nil error.
+		errBoom := errors.New("boom")
+
+		// When
+		mtr, err := New(WithNotificationFuncOrError(
+			func(context.Context, orderNotification) error { return nil },
+			errBoom))
+
+		// Then — the assembly fails with the place the option was created at.
+		mustErrorIs(t, err, errBoom)
+		mustContains(t, err.Error(), "WithNotificationFuncOrError created at")
+		mustNil(t, mtr)
+	})
+
+	t.Run("passes a fallible constructor through", func(t *testing.T) {
+		// Given
+		wantErr := errors.New("boom")
+		newHandleOrder := func() (func(context.Context, orderNotification) error, error) {
+			return nil, wantErr
+		}
+
+		// When
+		_, gotErr := New(WithNotificationFuncOrError(newHandleOrder()))
+
+		// Then
+		mustError(t, gotErr)
+		mustErrorIs(t, gotErr, wantErr)
+	})
+}
