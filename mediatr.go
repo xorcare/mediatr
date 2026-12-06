@@ -633,6 +633,183 @@ func WithOptions(opts ...Option) Option {
 	})
 }
 
+// WithError returns an option that fails the assembly with err, carrying the
+// place the option was created at; a nil err makes it a no-op. It is the
+// building block for module constructors whose arguments turn out invalid
+// before any real option exists.
+func WithError(err error) Option {
+	created := newCallSite("WithError")
+
+	return optionFunc(func(*options) error {
+		if err != nil {
+			return created.at(err)
+		}
+
+		return nil
+	})
+}
+
+// withOrErrorValue is the closed set of values WithOrError adapts: a
+// notification middleware (the named type or a function literal), the two
+// decorator functions, and a group of options. A single option passes as a
+// one-element slice. Go forbids method-bearing interfaces as union terms, so
+// Option itself cannot join the set — the slice form carries it.
+type withOrErrorValue interface {
+	Middleware | func(context.Context, any, Next) error |
+		func(Sender) Sender | func(Publisher) Publisher | []Option
+}
+
+// WithOrError pairs a value with an error: a non-nil error turns it into an
+// option failing the assembly with err carrying the place WithOrError was
+// called at; otherwise the value becomes the option itself — an option group
+// in order, a middleware through WithMiddleware, a decorator function through
+// its option. The value kinds are constrained at compile time, so an
+// unsupported value does not compile. The two arguments pass through from the
+// module constructors, so a fallible constructor call stays a single
+// expression:
+//
+//	logger, err := newLogger()
+//	mtr, err := mediatr.New(
+//	    mediatr.WithOrError(medslog.With(logger), err),
+//		// for handlers, use the following options:
+//		mediatr.WithRequestHandlerOrError(NewCreateOrderHandler()),
+//		mediatr.WithRequestFuncOrError(NewCreateOrderHandlerFunc()),
+//		mediatr.WithNotificationHandlerOrError(NewOrderPlacedHandler()),
+//	    mediatr.WithNotificationFuncOrError(NewOrderPlacedHandlerFunc()),
+//	    ...,
+//	)
+func WithOrError[T withOrErrorValue](value T, err error) Option {
+	created := newCallSite("WithOrError")
+
+	if err != nil {
+		return optionFunc(func(*options) error {
+			return created.at(err)
+		})
+	}
+
+	switch v := any(value).(type) {
+	case []Option:
+		if len(v) == 1 {
+			return v[0]
+		}
+
+		return WithOptions(v...)
+	case Middleware:
+		return WithMiddleware(v)
+	case func(context.Context, any, Next) error:
+		return WithMiddleware(v)
+	case func(Sender) Sender:
+		return WithSendDecorator(v)
+	case func(Publisher) Publisher:
+		return WithPublishDecorator(v)
+	}
+
+	panic("mediatr: WithOrError: unreachable")
+}
+
+// WithRequestHandlerOrError pairs a request handler with an error: a non-nil
+// error turns it into an option failing the assembly with the error carrying
+// the place the option was created at; otherwise the handler registers as
+// WithRequestHandler would register it. The handler kinds are generic
+// instantiations WithOrError cannot name in its constraint — this companion
+// carries them with the type parameters intact. Both the interface and the
+// Func form pass: RequestHandlerFunc implements RequestHandler.
+//
+//	mtr, err := mediatr.New(
+//	    mediatr.WithRequestHandlerOrError(NewCreateOrderHandler()),
+//	    ...,
+//	)
+func WithRequestHandlerOrError[TRequest, TResponse any](
+	handler RequestHandler[TRequest, TResponse],
+	err error,
+) Option {
+	created := newCallSite("WithRequestHandlerOrError")
+
+	if err != nil {
+		return optionFunc(func(*options) error {
+			return created.at(err)
+		})
+	}
+
+	return WithRequestHandler[TRequest, TResponse](handler)
+}
+
+// WithRequestFuncOrError pairs a request handler function with an error: a
+// non-nil error turns it into an option failing the assembly with the error
+// carrying the place the option was created at; otherwise the function
+// registers as WithRequestFunc would register it. Both type parameters are
+// inferred from the signature, as in WithRequestFunc.
+//
+//	mtr, err := mediatr.New(
+//	    mediatr.WithRequestFuncOrError(NewCreateOrderHandlerFunc()),
+//	    ...,
+//	)
+func WithRequestFuncOrError[TRequest, TResponse any](
+	fn func(ctx context.Context, request TRequest) (TResponse, error),
+	err error,
+) Option {
+	created := newCallSite("WithRequestFuncOrError")
+
+	if err != nil {
+		return optionFunc(func(*options) error {
+			return created.at(err)
+		})
+	}
+
+	return WithRequestFunc[TRequest, TResponse](fn)
+}
+
+// WithNotificationHandlerOrError pairs a notification handler with an error:
+// a non-nil error turns it into an option failing the assembly with the error
+// carrying the place the option was created at; otherwise the handler
+// registers as WithNotificationHandler would register it. Both the interface
+// and the Func form pass: NotificationHandlerFunc implements
+// NotificationHandler.
+//
+//	mtr, err := mediatr.New(
+//	    mediatr.WithNotificationHandlerOrError(NewOrderPlacedHandler()),
+//	    ...,
+//	)
+func WithNotificationHandlerOrError[TNotification any](
+	handler NotificationHandler[TNotification],
+	err error,
+) Option {
+	created := newCallSite("WithNotificationHandlerOrError")
+
+	if err != nil {
+		return optionFunc(func(*options) error {
+			return created.at(err)
+		})
+	}
+
+	return WithNotificationHandler[TNotification](handler)
+}
+
+// WithNotificationFuncOrError pairs a notification handler function with an
+// error: a non-nil error turns it into an option failing the assembly with the
+// error carrying the place the option was created at; otherwise the function
+// registers as WithNotificationFunc would register it. The type parameter is
+// inferred from the signature, as in WithNotificationFunc.
+//
+//	mtr, err := mediatr.New(
+//	    mediatr.WithNotificationFuncOrError(NewOrderPlacedHandlerFunc()),
+//	    ...,
+//	)
+func WithNotificationFuncOrError[TNotification any](
+	fn func(ctx context.Context, notification TNotification) error,
+	err error,
+) Option {
+	created := newCallSite("WithNotificationFuncOrError")
+
+	if err != nil {
+		return optionFunc(func(*options) error {
+			return created.at(err)
+		})
+	}
+
+	return WithNotificationFunc[TNotification](fn)
+}
+
 // callSite is the name of a call and the place it was made (the file and the line).
 // It is added to application errors so the developer sees which call is problematic
 // without manual searching.
