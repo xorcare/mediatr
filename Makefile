@@ -21,6 +21,10 @@ test: ## Run all tests.
 		(cd $$dir && go test -race -coverprofile=$(COVER_FILE) ./...) || exit 1; \
 	done
 
+.PHONY: bench
+bench: ## Run the benchmarks of the root module.
+	@go test -run '^$$' -bench . -benchmem . || exit 1
+
 .PHONY: coverage
 coverage: ## Print the total test coverage of every module.
 	@for dir in $(MODULES); do \
