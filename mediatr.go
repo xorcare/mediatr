@@ -239,7 +239,6 @@ type (
 type mediator struct {
 	requestHandlers      map[reflect.Type]erasedRequestHandler
 	notificationHandlers map[reflect.Type][]erasedNotificationHandler
-	middlewares          []Middleware
 }
 
 // New builds a Mediator with the handlers, middleware, and decorators given as options.
@@ -270,7 +269,6 @@ func (med *mediator) assemble(opts []Option) (Mediator, error) {
 		map[reflect.Type][]erasedNotificationHandler,
 		len(o.notifications),
 	)
-	med.middlewares = o.middlewares
 
 	firstSites := make(map[reflect.Type]callSite, len(o.requests))
 
@@ -290,7 +288,10 @@ func (med *mediator) assemble(opts []Option) (Mediator, error) {
 	}
 
 	for _, reg := range o.notifications {
-		med.notificationHandlers[reg.key] = append(med.notificationHandlers[reg.key], reg.handler)
+		med.notificationHandlers[reg.key] = append(
+			med.notificationHandlers[reg.key],
+			wrapMiddlewarePipeline(reg.handler, o.middlewares),
+		)
 	}
 
 	// Decorators wrap the assembled directions; the first registered one is the
@@ -514,7 +515,7 @@ func (med *mediator) Publish(ctx context.Context, notifications ...any) error {
 
 		// The fail-fast strategy: the first failing handler stops the publishing.
 		for _, handler := range handlers {
-			if err := deliverNotification(handler, notification, med.middlewares)(ctx); err != nil {
+			if err := handler(ctx, notification); err != nil {
 				return err
 			}
 		}
@@ -1054,29 +1055,29 @@ func wrapNotificationHandler[TNotification any](
 	}
 }
 
-// deliverNotification assembles the notification handler call wrapped by the middleware
-// pipeline. Without middleware — a direct call with no extra overhead.
-func deliverNotification(
+// wrapMiddlewarePipeline wraps the notification handler in the middleware
+// pipeline once, at the assembly time: the per-handler wrapping does not
+// repeat on every delivery. Without middleware the handler passes as is.
+// The first registered middleware stays the outermost; a delivery allocates
+// only the per-call next function each middleware frame requires.
+func wrapMiddlewarePipeline(
 	handler erasedNotificationHandler,
-	notification any,
 	middlewares []Middleware,
-) func(ctx context.Context) error {
-	// The core: the handler call; the caller ctx is passed as is.
-	pipeline := func(ctx context.Context) error {
-		return handler(ctx, notification)
-	}
-
+) erasedNotificationHandler {
 	if len(middlewares) == 0 {
-		return pipeline
+		return handler
 	}
 
 	// Wrapping from the end: the first registered middleware becomes the outermost.
 	for _, middleware := range slices.Backward(middlewares) {
-		next := pipeline
-		pipeline = func(ctx context.Context) error {
-			return middleware(ctx, notification, next)
+		inner := handler
+		current := middleware
+		handler = func(ctx context.Context, notification any) error {
+			return current(ctx, notification, func(ctx context.Context) error {
+				return inner(ctx, notification)
+			})
 		}
 	}
 
-	return pipeline
+	return handler
 }
