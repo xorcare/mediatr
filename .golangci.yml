@@ -15,6 +15,7 @@ linters:
     - misspell
     - modernize
     - nolintlint
+    - perfsprint
     - predeclared
     - staticcheck
     - testableexamples
