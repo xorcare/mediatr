@@ -52,6 +52,7 @@ jobs:
           go mod tidy
           cd modules/medrecover && go mod tidy && cd ../..
           cd modules/medslog && go mod tidy && cd ../..
+          cd modules/medprometheus && go mod tidy && cd ../..
           git diff --exit-code && exit 0 || true
           echo '######################################################################'
           echo
@@ -84,3 +85,8 @@ jobs:
         with:
           version: v2.15.0
           working-directory: modules/medslog
+      - name: golangci-lint (medprometheus)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: modules/medprometheus

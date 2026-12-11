@@ -2,8 +2,7 @@
 
 COVER_FILE ?= coverage.out
 
-MODULES := . modules/medrecover modules/medslog
-
+MODULES := . modules/medrecover modules/medslog modules/medprometheus
 .PHONY: build
 build: ## Build a command to quickly check compiles.
 	@for dir in $(MODULES); do (cd $$dir && go build ./...) || exit 1; done

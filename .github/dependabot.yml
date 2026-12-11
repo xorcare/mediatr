@@ -17,6 +17,10 @@ updates:
     directory: /modules/medslog
     schedule:
       interval: weekly
+  - package-ecosystem: gomod
+    directory: /modules/medprometheus
+    schedule:
+      interval: weekly
 
   - package-ecosystem: github-actions
     directory: /
