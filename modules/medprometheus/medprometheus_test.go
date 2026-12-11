@@ -17,7 +17,7 @@ import (
 
 func TestWith(t *testing.T) {
 	t.Run("counts and times the successful request dispatch", func(t *testing.T) {
-		// Given — a registry and a successful request handler.
+		// Given: a registry and a successful request handler.
 		reg := prometheus.NewRegistry()
 
 		mtr, err := mediatr.New(
@@ -29,11 +29,11 @@ func TestWith(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — one request dispatch.
+		// When: one request dispatch.
 		_, err = mediatr.Send[pingRequest, int](context.Background(), mtr, pingRequest{})
 		mustNoError(t, err)
 
-		// Then — the ok sample of both request metrics carries one
+		// Then: the ok sample of both request metrics carries one
 		// observation with the request_type label.
 		labels := map[string]string{"request_type": "medprometheus.pingRequest", "status": "ok"}
 		mustEqual(t, float64(1), counterValue(t, reg, "mediatr_requests_total", labels))
@@ -41,7 +41,7 @@ func TestWith(t *testing.T) {
 	})
 
 	t.Run("counts and times the Publish call", func(t *testing.T) {
-		// Given — one subscriber.
+		// Given: one subscriber.
 		reg := prometheus.NewRegistry()
 
 		mtr, err := mediatr.New(
@@ -53,11 +53,11 @@ func TestWith(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — one Publish call.
+		// When: one Publish call.
 		err = mediatr.Publish(context.Background(), mtr, orderPlaced{OrderID: 1})
 		mustNoError(t, err)
 
-		// Then — the publication families carry one ok observation each,
+		// Then: the publication families carry one ok observation each,
 		// with the status label and without the type label.
 		labels := map[string]string{"status": "ok"}
 		mustEqual(t, float64(1), counterValue(t, reg, "mediatr_publications_total", labels))
@@ -65,7 +65,7 @@ func TestWith(t *testing.T) {
 	})
 
 	t.Run("marks the failed dispatch as error", func(t *testing.T) {
-		// Given — a request handler always failing.
+		// Given: a request handler always failing.
 		reg := prometheus.NewRegistry()
 		errBoom := errors.New("boom")
 
@@ -78,11 +78,11 @@ func TestWith(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — the dispatch through the failing handler.
+		// When: the dispatch through the failing handler.
 		_, err = mediatr.Send[pingRequest, int](context.Background(), mtr, pingRequest{})
 		mustErrorIs(t, err, errBoom)
 
-		// Then — the error sample is incremented; the ok sample is absent.
+		// Then: the error sample is incremented; the ok sample is absent.
 		labels := map[string]string{"request_type": "medprometheus.pingRequest", "status": "error"}
 		mustEqual(t, float64(1), counterValue(t, reg, "mediatr_requests_total", labels))
 
@@ -91,7 +91,7 @@ func TestWith(t *testing.T) {
 	})
 
 	t.Run("marks the canceled dispatch as canceled", func(t *testing.T) {
-		// Given — a request handler returning the context cancellation.
+		// Given: a request handler returning the context cancellation.
 		reg := prometheus.NewRegistry()
 
 		mtr, err := mediatr.New(
@@ -103,11 +103,11 @@ func TestWith(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — the dispatch through the canceled handler.
+		// When: the dispatch through the canceled handler.
 		_, err = mediatr.Send[pingRequest, int](context.Background(), mtr, pingRequest{})
 		mustErrorIs(t, err, context.Canceled)
 
-		// Then — the cancellation is its own status sample.
+		// Then: the cancellation is its own status sample.
 		labels := map[string]string{
 			"request_type": "medprometheus.pingRequest",
 			"status":       "canceled",
@@ -116,7 +116,7 @@ func TestWith(t *testing.T) {
 	})
 
 	t.Run("marks the deadline exceeded as timeout", func(t *testing.T) {
-		// Given — a request handler returning the deadline error.
+		// Given: a request handler returning the deadline error.
 		reg := prometheus.NewRegistry()
 
 		mtr, err := mediatr.New(
@@ -128,11 +128,11 @@ func TestWith(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — the dispatch through the timed out handler.
+		// When: the dispatch through the timed out handler.
 		_, err = mediatr.Send[pingRequest, int](context.Background(), mtr, pingRequest{})
 		mustErrorIs(t, err, context.DeadlineExceeded)
 
-		// Then — the deadline gets its own status sample, separate from the
+		// Then: the deadline gets its own status sample, separate from the
 		// error and from the cancellation.
 		labels := map[string]string{
 			"request_type": "medprometheus.pingRequest",
@@ -148,7 +148,7 @@ func TestWith(t *testing.T) {
 	})
 
 	t.Run("counts and times every delivery", func(t *testing.T) {
-		// Given — two subscribers of one notification type.
+		// Given: two subscribers of one notification type.
 		reg := prometheus.NewRegistry()
 
 		calls := 0
@@ -172,11 +172,11 @@ func TestWith(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — one publication with one notification.
+		// When: one publication with one notification.
 		err = mediatr.Publish(context.Background(), mtr, orderPlaced{OrderID: 1})
 		mustNoError(t, err)
 
-		// Then — both ok samples carry two observations, one per subscriber.
+		// Then: both ok samples carry two observations, one per subscriber.
 		mustEqual(t, 2, calls)
 
 		labels := map[string]string{
@@ -192,7 +192,7 @@ func TestWith(t *testing.T) {
 	})
 
 	t.Run("overrides the histogram buckets", func(t *testing.T) {
-		// Given — the bucket option with two custom bounds.
+		// Given: the bucket option with two custom bounds.
 		reg := prometheus.NewRegistry()
 
 		mtr, err := mediatr.New(
@@ -204,11 +204,11 @@ func TestWith(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — one request dispatch.
+		// When: one request dispatch.
 		_, err = mediatr.Send[pingRequest, int](context.Background(), mtr, pingRequest{})
 		mustNoError(t, err)
 
-		// Then — the duration histogram carries the custom bucket bounds.
+		// Then: the duration histogram carries the custom bucket bounds.
 		families, gatherErr := reg.Gather()
 		mustNoError(t, gatherErr)
 
@@ -231,9 +231,9 @@ func TestWith(t *testing.T) {
 	})
 
 	t.Run("fails the assembly on a nil registerer", func(t *testing.T) {
-		// Given — no registerer at all.
+		// Given: no registerer at all.
 
-		// When — the wiring through the nil registerer.
+		// When: the wiring through the nil registerer.
 		_, err := mediatr.New(
 			With(nil),
 			mediatr.WithRequestFunc(
@@ -242,17 +242,17 @@ func TestWith(t *testing.T) {
 				}),
 		)
 
-		// Then — the failure surfaces from New as the option error, nothing
+		// Then: the failure surfaces from New as the option error, nothing
 		// panics.
 		mustError(t, err)
 		mustContains(t, err.Error(), "medprometheus: nil registerer")
 	})
 
 	t.Run("fails the assembly on empty buckets", func(t *testing.T) {
-		// Given — a registerer and an empty bucket slice.
+		// Given: a registerer and an empty bucket slice.
 		reg := prometheus.NewRegistry()
 
-		// When — the wiring through the empty buckets.
+		// When: the wiring through the empty buckets.
 		_, err := mediatr.New(
 			With(reg, WithBuckets(nil)),
 			mediatr.WithRequestFunc(
@@ -261,13 +261,13 @@ func TestWith(t *testing.T) {
 				}),
 		)
 
-		// Then — the failure surfaces from New as the option error.
+		// Then: the failure surfaces from New as the option error.
 		mustError(t, err)
 		mustContains(t, err.Error(), "medprometheus: empty buckets")
 	})
 
 	t.Run("fails the assembly on the duplicate registration", func(t *testing.T) {
-		// Given — one registry wired twice.
+		// Given: one registry wired twice.
 		reg := prometheus.NewRegistry()
 
 		first, err := mediatr.New(
@@ -279,7 +279,7 @@ func TestWith(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — the second With call on the same registry.
+		// When: the second With call on the same registry.
 		_, err = mediatr.New(
 			With(reg),
 			mediatr.WithRequestFunc(
@@ -288,7 +288,7 @@ func TestWith(t *testing.T) {
 				}),
 		)
 
-		// Then — the duplicate collector fails the second assembly, the
+		// Then: the duplicate collector fails the second assembly, the
 		// first mediator stays usable.
 		mustError(t, err)
 		mustContains(t, err.Error(), "medprometheus: register")

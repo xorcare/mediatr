@@ -39,7 +39,7 @@ func TestDecorateSendRecovery(t *testing.T) {
 		// When
 		_, err = mediatr.Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 
-		// Then — the panic became an error with the value and the stack of the panic site.
+		// Then: the panic became an error with the value and the stack of the panic site.
 		var panicErr *PanicError
 
 		mustErrorAs(t, err, &panicErr)
@@ -49,7 +49,7 @@ func TestDecorateSendRecovery(t *testing.T) {
 	})
 
 	t.Run("converts runtime error panic", func(t *testing.T) {
-		// Given — a write into a nil map: a panic with a runtime.Error.
+		// Given: a write into a nil map: a panic with a runtime.Error.
 		mtr, err := mediatr.New(
 			mediatr.WithSendDecorator(DecorateSend),
 			mediatr.WithRequestFunc(
@@ -66,7 +66,7 @@ func TestDecorateSendRecovery(t *testing.T) {
 		// When
 		_, err = mediatr.Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 
-		// Then — the panic value implements runtime.Error.
+		// Then: the panic value implements runtime.Error.
 		var panicErr *PanicError
 
 		mustErrorAs(t, err, &panicErr)
@@ -77,7 +77,7 @@ func TestDecorateSendRecovery(t *testing.T) {
 	})
 
 	t.Run("unwraps error panic value", func(t *testing.T) {
-		// Given — a wrapped error was passed to the panic.
+		// Given: a wrapped error was passed to the panic.
 		errTarget := errors.New("root cause")
 
 		mtr, err := mediatr.New(
@@ -92,7 +92,7 @@ func TestDecorateSendRecovery(t *testing.T) {
 		// When
 		_, err = mediatr.Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 
-		// Then — errors.Is travels through PanicError to the original error.
+		// Then: errors.Is travels through PanicError to the original error.
 		mustErrorIs(t, err, errTarget)
 	})
 
@@ -116,7 +116,7 @@ func TestDecorateSendRecovery(t *testing.T) {
 
 func TestMiddleware(t *testing.T) {
 	t.Run("converts subscriber panic and stops delivery", func(t *testing.T) {
-		// Given — the first subscriber panics; fail-fast stops the delivery to the second one.
+		// Given: the first subscriber panics; fail-fast stops the delivery to the second one.
 		secondCalled := false
 
 		mtr, err := mediatr.New(
@@ -148,7 +148,7 @@ func TestWith(t *testing.T) {
 	type orderPlaced struct{ OrderID int }
 
 	t.Run("recovers panics in both directions", func(t *testing.T) {
-		// Given — one option: panics are recovered in requests as well as in notifications.
+		// Given: one option: panics are recovered in requests as well as in notifications.
 		mtr, err := mediatr.New(
 			With(),
 			mediatr.WithRequestFunc(
@@ -163,7 +163,7 @@ func TestWith(t *testing.T) {
 
 		publishErr := mediatr.Publish(context.Background(), mtr, orderPlaced{OrderID: 7})
 
-		// Then — both panics became errors.
+		// Then: both panics became errors.
 		var panicErr *PanicError
 
 		mustErrorAs(t, sendErr, &panicErr)
@@ -173,7 +173,7 @@ func TestWith(t *testing.T) {
 
 func TestDecorateSend(t *testing.T) {
 	t.Run("recovers panic outside the handler pipeline", func(t *testing.T) {
-		// Given — an INNER decorator panics: the medrecover decorator is outside
+		// Given: an INNER decorator panics: the medrecover decorator is outside
 		// and is the last line of defense.
 		mtr, err := mediatr.New(
 			mediatr.WithSendDecorator(DecorateSend),
@@ -199,7 +199,7 @@ func TestDecorateSend(t *testing.T) {
 
 func TestDecoratePublish(t *testing.T) {
 	t.Run("recovers panic outside the subscriber pipelines", func(t *testing.T) {
-		// Given — an outer notification middleware panics: the medrecover middleware
+		// Given: an outer notification middleware panics: the medrecover middleware
 		// is inside and does not see it; the publish decorator is the last line of
 		// defense.
 		mtr, err := mediatr.New(

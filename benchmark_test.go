@@ -28,7 +28,7 @@ func passThrough(ctx context.Context, _ any, next mediatr.Next) error {
 func BenchmarkPublish(b *testing.B) {
 	for _, count := range []int{0, 1, 3, 10} {
 		b.Run(fmt.Sprintf("middlewares=%d", count), func(b *testing.B) {
-			// Given — one subscriber and the pass-through middleware stack
+			// Given: one subscriber and the pass-through middleware stack
 			// of the requested size.
 			opts := make([]mediatr.Option, 0, count+1)
 			opts = append(opts, mediatr.WithNotificationFunc(
@@ -49,7 +49,7 @@ func BenchmarkPublish(b *testing.B) {
 				b.Fatal(err)
 			}
 
-			// When — one notification per Publish call, the hot delivery
+			// When: one notification per Publish call, the hot delivery
 			// path the wrapping cost lands on.
 			b.ReportAllocs()
 			b.ResetTimer()
@@ -64,7 +64,7 @@ func BenchmarkPublish(b *testing.B) {
 }
 
 func BenchmarkPublish_multipleHandlers(b *testing.B) {
-	// Given — three subscribers of the same notification and one middleware
+	// Given: three subscribers of the same notification and one middleware
 	// between them: the per-handler wrapping multiplies here.
 	opts := []mediatr.Option{mediatr.WithMiddleware(passThrough)}
 

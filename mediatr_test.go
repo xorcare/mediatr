@@ -87,13 +87,13 @@ func (publisherOnly) Publish(context.Context, ...any) error { return nil }
 
 func TestMediator_Send(t *testing.T) {
 	t.Run("accepts a Send-only mediator", func(t *testing.T) {
-		// Given — a value carrying the Send method alone, not the full Mediator.
+		// Given: a value carrying the Send method alone, not the full Mediator.
 		only := senderOnly{answer: "pong"}
 
 		// When
 		answer, err := Send[pingRequest, string](context.Background(), only, pingRequest{})
 
-		// Then — the narrow capability is enough to dispatch.
+		// Then: the narrow capability is enough to dispatch.
 		mustNoError(t, err)
 		mustEqual(t, "pong", answer)
 	})
@@ -113,14 +113,14 @@ func TestMediator_Send(t *testing.T) {
 	})
 
 	t.Run("returns error when caller response type differs from registered", func(t *testing.T) {
-		// Given — the handler is registered with a string response.
+		// Given: the handler is registered with a string response.
 		handler := &stubPingHandler{res: "pong!"}
 		mtr := newMediatorWith[pingRequest, string](t, handler)
 
-		// When — the caller states a different response type.
+		// When: the caller states a different response type.
 		res, err := Send[pingRequest, int](context.Background(), mtr, pingRequest{Suffix: "!"})
 
-		// Then — the handler has already run: the mismatch is caught at the result assertion.
+		// Then: the handler has already run: the mismatch is caught at the result assertion.
 		mustZero(t, res)
 		mustError(t, err)
 		mustContains(t, err.Error(), "want int")
@@ -167,7 +167,7 @@ func TestMediator_Send(t *testing.T) {
 	})
 
 	t.Run("skips handler when decorator short-circuits", func(t *testing.T) {
-		// Given — a send decorator that answers without dispatching.
+		// Given: a send decorator that answers without dispatching.
 		handler := &stubPingHandler{res: "pong"}
 
 		errValidation := errors.New("validation failed")
@@ -217,7 +217,7 @@ func TestMediator_Send(t *testing.T) {
 	})
 
 	t.Run("decorator can replace request with a copy", func(t *testing.T) {
-		// Given — the decorator modifies the request: the handler receives a copy.
+		// Given: the decorator modifies the request: the handler receives a copy.
 		handler := &stubPingHandler{res: "pong"}
 
 		mtr, err := New(
@@ -237,14 +237,14 @@ func TestMediator_Send(t *testing.T) {
 		// When
 		res, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{Suffix: "?"})
 
-		// Then — the handler received the modified copy, the response traveled through.
+		// Then: the handler received the modified copy, the response traveled through.
 		mustNoError(t, err)
 		mustEqual(t, "pong", res)
 		mustEqual(t, []pingRequest{{Suffix: "?!"}}, handler.calls)
 	})
 
 	t.Run("fails when decorator passes wrong request type", func(t *testing.T) {
-		// Given — the decorator passes a request of a different type to the handler.
+		// Given: the decorator passes a request of a different type to the handler.
 		mtr, err := New(
 			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "pong"}),
 			WithSendDecorator(
@@ -259,7 +259,7 @@ func TestMediator_Send(t *testing.T) {
 		// When
 		_, err = Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 
-		// Then — the lookup runs by the passed type: a foreign type finds no handler.
+		// Then: the lookup runs by the passed type: a foreign type finds no handler.
 		mustErrorIs(t, err, errHandlerNotFound)
 		mustContains(t, err.Error(), "string")
 	})
@@ -325,7 +325,7 @@ func TestMediator_Send(t *testing.T) {
 	})
 
 	t.Run("returns zero response when handler returns nil", func(t *testing.T) {
-		// Given — the recommended way to declare a request without a result:
+		// Given: the recommended way to declare a request without a result:
 		// TResponse = any and a nil return.
 		mtr, err := New(WithRequestFunc(
 			func(context.Context, pingRequest) (any, error) {
@@ -344,13 +344,13 @@ func TestMediator_Send(t *testing.T) {
 
 func TestMediator_Publish(t *testing.T) {
 	t.Run("accepts a Publish-only mediator", func(t *testing.T) {
-		// Given — a value carrying the Publish method alone, not the full Mediator.
+		// Given: a value carrying the Publish method alone, not the full Mediator.
 		only := publisherOnly{}
 
 		// When
 		err := Publish(context.Background(), only, orderNotification{})
 
-		// Then — the narrow capability is enough to publish.
+		// Then: the narrow capability is enough to publish.
 		mustNoError(t, err)
 	})
 
@@ -378,7 +378,7 @@ func TestMediator_Publish(t *testing.T) {
 	})
 
 	t.Run("stops on first handler error by default", func(t *testing.T) {
-		// Given — the fail-fast strategy: the handler after the failing one does not run.
+		// Given: the fail-fast strategy: the handler after the failing one does not run.
 		errA := errors.New("handler a failed")
 		errB := errors.New("handler b failed")
 
@@ -398,14 +398,14 @@ func TestMediator_Publish(t *testing.T) {
 		// When
 		err = Publish(context.Background(), mtr, orderNotification{OrderID: 1})
 
-		// Then — the error of the first failing handler is returned.
+		// Then: the error of the first failing handler is returned.
 		mustErrorIs(t, err, errA)
 		mustNotErrorIs(t, err, errB)
 		mustEqual(t, []string{"ok", "a"}, log)
 	})
 
 	t.Run("is a no-op without handlers", func(t *testing.T) {
-		// Given — a notification does not have to have subscribers.
+		// Given: a notification does not have to have subscribers.
 		mtr, err := New()
 		mustNoError(t, err)
 
@@ -427,13 +427,13 @@ func TestMediator_Publish(t *testing.T) {
 		err = Publish(context.Background(), mtr,
 			orderNotification{OrderID: 1}, orderNotification{OrderID: 2})
 
-		// Then — notifications are delivered in the order given.
+		// Then: notifications are delivered in the order given.
 		mustNoError(t, err)
 		mustEqual(t, []orderNotification{{OrderID: 1}, {OrderID: 2}}, created.calls)
 	})
 
 	t.Run("empty publish is a no-op", func(t *testing.T) {
-		// Given — no handlers, no notifications.
+		// Given: no handlers, no notifications.
 		mtr, err := New()
 		mustNoError(t, err)
 
@@ -445,7 +445,7 @@ func TestMediator_Publish(t *testing.T) {
 	})
 
 	t.Run("stops on first failed notification by default", func(t *testing.T) {
-		// Given — the handler always fails.
+		// Given: the handler always fails.
 		errBoom := errors.New("boom")
 
 		mtr, err := New(WithNotificationHandler(&stubNotificationHandler{err: errBoom}))
@@ -455,7 +455,7 @@ func TestMediator_Publish(t *testing.T) {
 		err = Publish(context.Background(), mtr,
 			orderNotification{OrderID: 1}, orderNotification{OrderID: 2})
 
-		// Then — the second notification is not delivered.
+		// Then: the second notification is not delivered.
 		mustErrorIs(t, err, errBoom)
 	})
 
@@ -466,7 +466,7 @@ func TestMediator_Publish(t *testing.T) {
 		mtr, err := New(WithNotificationHandler(created))
 		mustNoError(t, err)
 
-		// When — events arrive as any: their types are known only at runtime.
+		// When: events arrive as any: their types are known only at runtime.
 		events := []any{orderNotification{OrderID: 7}}
 
 		err = mtr.Publish(context.Background(), events...)
@@ -478,7 +478,7 @@ func TestMediator_Publish(t *testing.T) {
 	})
 
 	t.Run("skips events without subscribers", func(t *testing.T) {
-		// Given — a second event type without subscribers: delivery is silent, without an error.
+		// Given: a second event type without subscribers: delivery is silent, without an error.
 		created := &stubNotificationHandler{name: "created"}
 
 		mtr, err := New(WithNotificationHandler(created))
@@ -490,13 +490,13 @@ func TestMediator_Publish(t *testing.T) {
 			orderShippedNotification{OrderID: 2},
 		)
 
-		// Then — the subscribed event is delivered, the unsubscribed one is skipped.
+		// Then: the subscribed event is delivered, the unsubscribed one is skipped.
 		mustNoError(t, err)
 		mustLen(t, created.calls, 1)
 	})
 
 	t.Run("stops on first handler error across events by default", func(t *testing.T) {
-		// Given — the fail-fast strategy: the remaining events are not published.
+		// Given: the fail-fast strategy: the remaining events are not published.
 		errA := errors.New("handler a failed")
 
 		var log []string
@@ -522,16 +522,16 @@ func TestMediator_Publish(t *testing.T) {
 	})
 
 	t.Run("ignores nil events", func(t *testing.T) {
-		// Given — one live subscriber.
+		// Given: one live subscriber.
 		created := &stubNotificationHandler{name: "created"}
 
 		mtr, err := New(WithNotificationHandler(created))
 		mustNoError(t, err)
 
-		// When — a publish carries a nil event among the real ones.
+		// When: a publish carries a nil event among the real ones.
 		err = mtr.Publish(context.Background(), nil, orderNotification{OrderID: 3})
 
-		// Then — the nil causes no panic, and the real event is delivered.
+		// Then: the nil causes no panic, and the real event is delivered.
 		mustNoError(t, err)
 		mustLen(t, created.calls, 1)
 	})
@@ -539,15 +539,15 @@ func TestMediator_Publish(t *testing.T) {
 
 func TestNew(t *testing.T) {
 	t.Run("rejects nil handlers", func(t *testing.T) {
-		// Given — nil instead of a handler is the whole input.
+		// Given: nil instead of a handler is the whole input.
 
-		// When — every registration option receives its nil.
+		// When: every registration option receives its nil.
 		_, errHandler := New(WithRequestHandler[pingRequest, string](nil))
 		_, errFunc := New(WithRequestFunc[pingRequest, string](nil))
 		_, errNotification := New(WithNotificationHandler[orderNotification](nil))
 		_, errNotificationFunc := New(WithNotificationFunc[orderNotification](nil))
 
-		// Then — every option reports errNilHandler.
+		// Then: every option reports errNilHandler.
 		mustErrorIs(t, errHandler, errNilHandler)
 		mustErrorIs(t, errFunc, errNilHandler)
 		mustErrorIs(t, errNotification, errNilHandler)
@@ -555,7 +555,7 @@ func TestNew(t *testing.T) {
 	})
 
 	t.Run("rejects nil middleware", func(t *testing.T) {
-		// Given — nil instead of a pipeline stage is the whole input.
+		// Given: nil instead of a pipeline stage is the whole input.
 
 		// When
 		_, err := New(WithMiddleware(nil))
@@ -565,14 +565,14 @@ func TestNew(t *testing.T) {
 	})
 
 	t.Run("rejects duplicate request handler", func(t *testing.T) {
-		// Given — two handlers for one request type.
+		// Given: two handlers for one request type.
 		first := WithRequestHandler[pingRequest, string](&stubPingHandler{res: "first"})
 		second := WithRequestHandler[pingRequest, string](&stubPingHandler{res: "second"})
 
 		// When
 		_, err := New(first, second)
 
-		// Then — the error points at both the first and the duplicate call.
+		// Then: the error points at both the first and the duplicate call.
 		mustErrorIs(t, err, errDuplicateHandler)
 		mustContains(t, err.Error(), "first: WithRequestHandler created at")
 		mustContains(t, err.Error(), "duplicate: WithRequestHandler created at")
@@ -580,7 +580,7 @@ func TestNew(t *testing.T) {
 	})
 
 	t.Run("rejects duplicate registered by different options", func(t *testing.T) {
-		// Given — two handlers for one request type registered by different
+		// Given: two handlers for one request type registered by different
 		// options: the key is the request type, the method of registration does not matter.
 		byHandler := WithRequestHandler[pingRequest, string](&stubPingHandler{res: "first"})
 		byFunc := WithRequestFunc[pingRequest, string]((&stubPingHandler{res: "second"}).Handle)
@@ -588,27 +588,27 @@ func TestNew(t *testing.T) {
 		// When
 		_, err := New(byHandler, byFunc)
 
-		// Then — both options are named with their places.
+		// Then: both options are named with their places.
 		mustErrorIs(t, err, errDuplicateHandler)
 		mustContains(t, err.Error(), "first: WithRequestHandler created at")
 		mustContains(t, err.Error(), "duplicate: WithRequestFunc created at")
 	})
 
 	t.Run("includes option creation site in error", func(t *testing.T) {
-		// Given — a nil handler passed to an option.
+		// Given: a nil handler passed to an option.
 		option := WithRequestHandler[pingRequest, string](nil)
 
 		// When
 		_, err := New(option)
 
-		// Then — the error text contains the option name and its creation site.
+		// Then: the error text contains the option name and its creation site.
 		mustErrorIs(t, err, errNilHandler)
 		mustContains(t, err.Error(), "WithRequestHandler created at")
 		mustContains(t, err.Error(), "mediatr_test.go")
 	})
 
 	t.Run("keeps first handler working after duplicate rejected", func(t *testing.T) {
-		// Given — the duplicate registration is rejected and yields no mediator.
+		// Given: the duplicate registration is rejected and yields no mediator.
 		mtr, err := New(
 			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "first"}),
 			WithRequestHandler[pingRequest, string](&stubPingHandler{res: "second"}),
@@ -616,11 +616,11 @@ func TestNew(t *testing.T) {
 		mustErrorIs(t, err, errDuplicateHandler)
 		mustNil(t, mtr)
 
-		// When — the same wiring without the duplicate.
+		// When: the same wiring without the duplicate.
 		mtr, err = New(WithRequestHandler[pingRequest, string](&stubPingHandler{res: "first"}))
 		mustNoError(t, err)
 
-		// Then — the first handler dispatches.
+		// Then: the first handler dispatches.
 		res, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 		mustNoError(t, err)
 		mustEqual(t, "first", res)
@@ -629,13 +629,13 @@ func TestNew(t *testing.T) {
 
 func TestMediator_Nil(t *testing.T) {
 	t.Run("functions reject nil mediator", func(t *testing.T) {
-		// Given — a nil Mediator interface.
+		// Given: a nil Mediator interface.
 
-		// When — both package functions receive it.
+		// When: both package functions receive it.
 		_, errSend := Send[pingRequest, string](context.Background(), nil, pingRequest{})
 		errPublish := Publish[orderNotification](context.Background(), nil, orderNotification{})
 
-		// Then — both report the sentinel.
+		// Then: both report the sentinel.
 		mustErrorIs(t, errSend, errNilMediator)
 		mustErrorIs(t, errPublish, errNilMediator)
 	})
@@ -643,7 +643,7 @@ func TestMediator_Nil(t *testing.T) {
 
 func TestWithMiddleware(t *testing.T) {
 	t.Run("wraps every handler call, first registered is outermost", func(t *testing.T) {
-		// Given — two middleware and two subscribers; the trace records the order.
+		// Given: two middleware and two subscribers; the trace records the order.
 		var trace []string
 
 		mtr, err := New(
@@ -672,7 +672,7 @@ func TestWithMiddleware(t *testing.T) {
 		// When
 		err = Publish(context.Background(), mtr, orderNotification{OrderID: 7})
 
-		// Then — a pipeline around every subscriber; the first middleware is the outermost.
+		// Then: a pipeline around every subscriber; the first middleware is the outermost.
 		mustNoError(t, err)
 		mustEqual(t, []string{
 			"outer-before:mediatr.orderNotification",
@@ -697,7 +697,7 @@ func TestWithMiddleware(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — the event is published through the method directly, as any.
+		// When: the event is published through the method directly, as any.
 		var event any = orderNotification{OrderID: 3}
 
 		err = mtr.Publish(context.Background(), event)
@@ -708,7 +708,7 @@ func TestWithMiddleware(t *testing.T) {
 	})
 
 	t.Run("skips handler when middleware short-circuits", func(t *testing.T) {
-		// Given — the middleware does not call next.
+		// Given: the middleware does not call next.
 		handler := &stubNotificationHandler{}
 
 		mtr, err := New(
@@ -721,13 +721,13 @@ func TestWithMiddleware(t *testing.T) {
 		// When
 		err = Publish(context.Background(), mtr, orderNotification{OrderID: 7})
 
-		// Then — the handler is skipped, there is no error.
+		// Then: the handler is skipped, there is no error.
 		mustNoError(t, err)
 		mustEmpty(t, handler.calls)
 	})
 
 	t.Run("returns middleware error and stops delivery by default", func(t *testing.T) {
-		// Given — fail-fast: a middleware error stops the publishing.
+		// Given: fail-fast: a middleware error stops the publishing.
 		errBoom := errors.New("boom")
 
 		first := &stubNotificationHandler{}
@@ -800,7 +800,7 @@ func (r publisherRecorder) Publish(ctx context.Context, notifications ...any) er
 
 func TestWithOptions(t *testing.T) {
 	t.Run("applies grouped options in order", func(t *testing.T) {
-		// Given — a group of middleware and a subscriber applied as one option.
+		// Given: a group of middleware and a subscriber applied as one option.
 		var log []string
 
 		mtr, err := New(
@@ -822,13 +822,13 @@ func TestWithOptions(t *testing.T) {
 		// When
 		err = Publish(context.Background(), mtr, orderNotification{})
 
-		// Then — the group applied its options: the middleware wrapped the subscriber.
+		// Then: the group applied its options: the middleware wrapped the subscriber.
 		mustNoError(t, err)
 		mustEqual(t, []string{"middleware:before", "middleware:after"}, log)
 	})
 
 	t.Run("propagates first sub-option error with its call site", func(t *testing.T) {
-		// Given — a failing option inside the group.
+		// Given: a failing option inside the group.
 		group := WithOptions(
 			WithRequestHandler[pingRequest, string](nil),
 		)
@@ -836,19 +836,19 @@ func TestWithOptions(t *testing.T) {
 		// When
 		_, err := New(group)
 
-		// Then — the error surfaces with the creation site of the failing option, not of the group.
+		// Then: the error surfaces with the creation site of the failing option, not of the group.
 		mustErrorIs(t, err, errNilHandler)
 		mustContains(t, err.Error(), "WithRequestHandler created at")
 	})
 
 	t.Run("empty group is a no-op", func(t *testing.T) {
-		// Given — an option group without sub-options.
+		// Given: an option group without sub-options.
 		group := WithOptions()
 
 		// When
 		mtr, err := New(group)
 
-		// Then — the empty group assembles a mediator without a single registration.
+		// Then: the empty group assembles a mediator without a single registration.
 		mustNoError(t, err)
 		_, err = Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 		mustErrorIs(t, err, errHandlerNotFound)
@@ -857,7 +857,7 @@ func TestWithOptions(t *testing.T) {
 
 func TestWithSendDecorator(t *testing.T) {
 	t.Run("wraps the whole dispatch, first registered is outermost", func(t *testing.T) {
-		// Given — two wrappers over one mediator with a handler.
+		// Given: two wrappers over one mediator with a handler.
 		var log []string
 
 		mtr, err := New(
@@ -870,14 +870,14 @@ func TestWithSendDecorator(t *testing.T) {
 		// When
 		res, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 
-		// Then — the first registered one is the outermost; the handler received the request.
+		// Then: the first registered one is the outermost; the handler received the request.
 		mustNoError(t, err)
 		mustEqual(t, "pong", res)
 		mustEqual(t, []string{"first:send", "second:send"}, log)
 	})
 
 	t.Run("wraps the no-handler path", func(t *testing.T) {
-		// Given — a send wrapper around a mediator without a handler for the type.
+		// Given: a send wrapper around a mediator without a handler for the type.
 		var log []string
 
 		mtr, err := New(
@@ -886,16 +886,16 @@ func TestWithSendDecorator(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — a request with no registered handler.
+		// When: a request with no registered handler.
 		_, err = Send[orderNotification, any](context.Background(), mtr, orderNotification{})
 
-		// Then — the wrapper saw the lookup miss and its errHandlerNotFound.
+		// Then: the wrapper saw the lookup miss and its errHandlerNotFound.
 		mustErrorIs(t, err, errHandlerNotFound)
 		mustEqual(t, []string{"outer:send"}, log)
 	})
 
 	t.Run("rejects nil decorator", func(t *testing.T) {
-		// Given — a nil value passed instead of a wrapper function.
+		// Given: a nil value passed instead of a wrapper function.
 		decorator := WithSendDecorator(nil)
 
 		// When
@@ -907,7 +907,7 @@ func TestWithSendDecorator(t *testing.T) {
 	})
 
 	t.Run("fails when decorator returns nil", func(t *testing.T) {
-		// Given — a wrapper that forgot to return a sender.
+		// Given: a wrapper that forgot to return a sender.
 		decorator := WithSendDecorator(func(Sender) Sender { return nil })
 
 		// When
@@ -942,7 +942,7 @@ func TestWithPublishDecorator(t *testing.T) {
 	})
 
 	t.Run("wraps once per call, not once per subscriber", func(t *testing.T) {
-		// Given — one wrapper and two subscribers of the same type.
+		// Given: one wrapper and two subscribers of the same type.
 		var log []string
 
 		first := &stubNotificationHandler{name: "first"}
@@ -955,7 +955,7 @@ func TestWithPublishDecorator(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — one call with two notifications.
+		// When: one call with two notifications.
 		err = Publish(
 			context.Background(),
 			mtr,
@@ -963,7 +963,7 @@ func TestWithPublishDecorator(t *testing.T) {
 			orderNotification{OrderID: 2},
 		)
 
-		// Then — the wrapper ran once for the whole publication; the subscribers
+		// Then: the wrapper ran once for the whole publication; the subscribers
 		// received every notification.
 		mustNoError(t, err)
 		mustEqual(t, []string{"outer:publish"}, log)
@@ -972,7 +972,7 @@ func TestWithPublishDecorator(t *testing.T) {
 	})
 
 	t.Run("rejects nil decorator", func(t *testing.T) {
-		// Given — a nil value passed instead of a wrapper function.
+		// Given: a nil value passed instead of a wrapper function.
 		decorator := WithPublishDecorator(nil)
 
 		// When
@@ -984,7 +984,7 @@ func TestWithPublishDecorator(t *testing.T) {
 	})
 
 	t.Run("fails when decorator returns nil", func(t *testing.T) {
-		// Given — a wrapper that forgot to return a publisher.
+		// Given: a wrapper that forgot to return a publisher.
 		decorator := WithPublishDecorator(func(Publisher) Publisher { return nil })
 
 		// When
@@ -1009,19 +1009,19 @@ func (d countingSender) Send(ctx context.Context, request any) (any, error) {
 
 func TestNewProxy(t *testing.T) {
 	t.Run("leaves the proxy unassembled: the dispatch waits", func(t *testing.T) {
-		// Given — a fresh proxy and a live ctx.
+		// Given: a fresh proxy and a live ctx.
 		prx := NewProxy()
 		ctx, cancel := context.WithCancel(context.Background())
 
 		done := make(chan error)
 
-		// When — the dispatch starts on the fresh proxy.
+		// When: the dispatch starts on the fresh proxy.
 		go func() {
 			_, err := Send[pingRequest, string](ctx, prx, pingRequest{})
 			done <- err
 		}()
 
-		// Then — it is still waiting: nothing has settled the proxy.
+		// Then: it is still waiting: nothing has settled the proxy.
 		select {
 		case <-prx.ready:
 			t.Fatal("the assembly settled without Assemble")
@@ -1032,7 +1032,7 @@ func TestNewProxy(t *testing.T) {
 		default:
 		}
 
-		// And — the cancel unblocks the wait with the ctx error.
+		// And: the cancel unblocks the wait with the ctx error.
 		cancel()
 		mustErrorIs(t, <-done, context.Canceled)
 	})
@@ -1040,7 +1040,7 @@ func TestNewProxy(t *testing.T) {
 
 func TestProxy_Assemble(t *testing.T) {
 	t.Run("publishes the decorated chain to every holder", func(t *testing.T) {
-		// Given — a counting decorator installed at Assemble.
+		// Given: a counting decorator installed at Assemble.
 		prx := NewProxy()
 
 		var sends atomic.Int64
@@ -1054,28 +1054,28 @@ func TestProxy_Assemble(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — one dispatch through the proxy, one through the direct handle.
+		// When: one dispatch through the proxy, one through the direct handle.
 		_, err = Send[pingRequest, string](context.Background(), prx, pingRequest{})
 		mustNoError(t, err)
 		_, err = Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 		mustNoError(t, err)
 
-		// Then — the early holder passes through the send decorator too.
+		// Then: the early holder passes through the send decorator too.
 		mustEqual(t, int64(2), sends.Load())
 	})
 
 	t.Run("rejects the second call with errAlreadyAssembled", func(t *testing.T) {
-		// Given — a proxy assembled once.
+		// Given: a proxy assembled once.
 		prx := NewProxy()
 		_, err := prx.Assemble(WithRequestFunc(
 			func(context.Context, pingRequest) (string, error) { return "first", nil }))
 		mustNoError(t, err)
 
-		// When — the second call.
+		// When: the second call.
 		_, err = prx.Assemble(WithRequestFunc(
 			func(context.Context, pingRequest) (string, error) { return "second", nil }))
 
-		// Then — the sentinel with the place of the call, the first assembly alive.
+		// Then: the sentinel with the place of the call, the first assembly alive.
 		mustErrorIs(t, err, errAlreadyAssembled)
 		mustContains(t, err.Error(), "Assemble created at")
 		answer, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
@@ -1084,40 +1084,40 @@ func TestProxy_Assemble(t *testing.T) {
 	})
 
 	t.Run("keeps the first assembly serving when the second call is broken", func(t *testing.T) {
-		// Given — a live assembly with the "first" handler.
+		// Given: a live assembly with the "first" handler.
 		prx := NewProxy()
 		_, err := prx.Assemble(WithRequestFunc(
 			func(context.Context, pingRequest) (string, error) { return "first", nil }))
 		mustNoError(t, err)
 
-		// When — a broken second call is rejected by the single-shot guard.
+		// When: a broken second call is rejected by the single-shot guard.
 		_, err = prx.Assemble(WithRequestFunc[pingRequest, string](nil))
 		mustErrorIs(t, err, errAlreadyAssembled)
 
-		// Then — the first assembly keeps serving.
+		// Then: the first assembly keeps serving.
 		answer, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
 		mustNoError(t, err)
 		mustEqual(t, "first", answer)
 	})
 
 	t.Run("consumes the single attempt on a failure", func(t *testing.T) {
-		// Given — a broken first call: a nil handler.
+		// Given: a broken first call: a nil handler.
 		prx := NewProxy()
 		_, err := prx.Assemble(WithRequestFunc[pingRequest, string](nil))
 		mustContains(t, err.Error(), "WithRequestFunc created at")
 
-		// When — any retry.
+		// When: any retry.
 		_, err = prx.Assemble(WithRequestFunc(
 			func(context.Context, pingRequest) (string, error) { return "pong", nil }))
 
-		// Then — the attempt is consumed, the dispatch settles with the failure.
+		// Then: the attempt is consumed, the dispatch settles with the failure.
 		mustErrorIs(t, err, errAlreadyAssembled)
 		_, err = Send[pingRequest, string](context.Background(), prx, pingRequest{})
 		mustErrorIs(t, err, errAssemblyFailed)
 	})
 
 	t.Run("rejects the concurrent second call", func(t *testing.T) {
-		// Given — eight goroutines assembling one proxy at once.
+		// Given: eight goroutines assembling one proxy at once.
 		prx := NewProxy()
 
 		const workers = 8
@@ -1128,7 +1128,7 @@ func TestProxy_Assemble(t *testing.T) {
 			rejections atomic.Int64
 		)
 
-		// When — every worker races for the single assembly slot.
+		// When: every worker races for the single assembly slot.
 		for range workers {
 			wg.Add(1)
 
@@ -1150,27 +1150,27 @@ func TestProxy_Assemble(t *testing.T) {
 
 		wg.Wait()
 
-		// Then — exactly one assembly won, the rest carry the sentinel.
+		// Then: exactly one assembly won, the rest carry the sentinel.
 		mustEqual(t, int64(1), successes.Load())
 		mustEqual(t, int64(workers-1), rejections.Load())
 	})
 
 	t.Run("reports errNilMediator on a nil receiver", func(t *testing.T) {
-		// Given — a nil *Proxy.
+		// Given: a nil *Proxy.
 		var prx *Proxy
 
-		// When — Assemble is called on the nil receiver.
+		// When: Assemble is called on the nil receiver.
 		_, err := prx.Assemble(WithRequestFunc(
 			func(context.Context, pingRequest) (string, error) { return "pong", nil }))
 
-		// Then — the sentinel instead of a panic.
+		// Then: the sentinel instead of a panic.
 		mustErrorIs(t, err, errNilMediator)
 	})
 }
 
 func TestProxy_Send(t *testing.T) {
 	t.Run("waits for the first Assemble", func(t *testing.T) {
-		// Given — a proxy with no assembly yet and a dispatch in flight.
+		// Given: a proxy with no assembly yet and a dispatch in flight.
 		prx := NewProxy()
 		ctx := context.Background()
 
@@ -1186,19 +1186,19 @@ func TestProxy_Send(t *testing.T) {
 			done <- result{answer: answer, err: err}
 		}()
 
-		// When — the assembly lands while the dispatch is waiting.
+		// When: the assembly lands while the dispatch is waiting.
 		_, err := prx.Assemble(WithRequestFunc(
 			func(context.Context, pingRequest) (string, error) { return "pong", nil }))
 		mustNoError(t, err)
 
-		// Then — the waiting dispatch proceeds with the fresh assembly.
+		// Then: the waiting dispatch proceeds with the fresh assembly.
 		got := <-done
 		mustNoError(t, got.err)
 		mustEqual(t, "pong", got.answer)
 	})
 
 	t.Run("reports the context error of a cancelled wait", func(t *testing.T) {
-		// Given — a proxy that is never assembled and an already cancelled ctx.
+		// Given: a proxy that is never assembled and an already cancelled ctx.
 		prx := NewProxy()
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -1206,33 +1206,33 @@ func TestProxy_Send(t *testing.T) {
 		// When
 		_, err := Send[pingRequest, string](ctx, prx, pingRequest{})
 
-		// Then — the wait returns the context error immediately.
+		// Then: the wait returns the context error immediately.
 		mustErrorIs(t, err, context.Canceled)
 	})
 
 	t.Run("settles with errAssemblyFailed after a failed assembly", func(t *testing.T) {
-		// Given — a broken assembly: the attempt is consumed for good.
+		// Given: a broken assembly: the attempt is consumed for good.
 		prx := NewProxy()
 		_, err := prx.Assemble(WithRequestFunc[pingRequest, string](nil))
 		mustError(t, err)
 
-		// When — the ctx is live, but the wiring already broke.
+		// When: the ctx is live, but the wiring already broke.
 		_, err = Send[pingRequest, string](context.Background(), prx, pingRequest{})
 
-		// Then — the wait settles immediately with the sentinel wrapping the cause.
+		// Then: the wait settles immediately with the sentinel wrapping the cause.
 		mustErrorIs(t, err, errAssemblyFailed)
 		mustErrorIs(t, err, errNilHandler)
 		mustContains(t, err.Error(), "WithRequestFunc created at")
 	})
 
 	t.Run("skips the wait on an assembled proxy", func(t *testing.T) {
-		// Given — an assembled proxy.
+		// Given: an assembled proxy.
 		prx := NewProxy()
 		_, err := prx.Assemble(WithRequestFunc(
 			func(context.Context, pingRequest) (string, error) { return "pong", nil }))
 		mustNoError(t, err)
 
-		// When — the ready channel is closed, so the wait is a plain load.
+		// When: the ready channel is closed, so the wait is a plain load.
 		answer, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
 
 		// Then
@@ -1241,20 +1241,20 @@ func TestProxy_Send(t *testing.T) {
 	})
 
 	t.Run("reports errNilMediator on a nil receiver", func(t *testing.T) {
-		// Given — a nil *Proxy flowing where a Mediator is expected.
+		// Given: a nil *Proxy flowing where a Mediator is expected.
 		var prx *Proxy
 
 		// When
 		_, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
 
-		// Then — the sentinel instead of a panic.
+		// Then: the sentinel instead of a panic.
 		mustErrorIs(t, err, errNilMediator)
 	})
 }
 
 func TestProxy_Publish(t *testing.T) {
 	t.Run("waits for the first Assemble", func(t *testing.T) {
-		// Given — a proxy with no assembly yet and a publish in flight.
+		// Given: a proxy with no assembly yet and a publish in flight.
 		prx := NewProxy()
 		ctx := context.Background()
 		done := make(chan error)
@@ -1273,7 +1273,7 @@ func TestProxy_Publish(t *testing.T) {
 	})
 
 	t.Run("reports the context error of a cancelled wait", func(t *testing.T) {
-		// Given — a proxy that is never assembled and an already cancelled ctx.
+		// Given: a proxy that is never assembled and an already cancelled ctx.
 		prx := NewProxy()
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -1281,38 +1281,38 @@ func TestProxy_Publish(t *testing.T) {
 		// When
 		err := Publish(ctx, prx, orderNotification{})
 
-		// Then — the wait returns the context error immediately.
+		// Then: the wait returns the context error immediately.
 		mustErrorIs(t, err, context.Canceled)
 	})
 
 	t.Run("settles with errAssemblyFailed after a failed assembly", func(t *testing.T) {
-		// Given — a broken assembly: the attempt is consumed for good.
+		// Given: a broken assembly: the attempt is consumed for good.
 		prx := NewProxy()
 		_, err := prx.Assemble(WithRequestFunc[pingRequest, string](nil))
 		mustError(t, err)
 
-		// When — the ctx is live, but the wiring already broke.
+		// When: the ctx is live, but the wiring already broke.
 		err = Publish(context.Background(), prx, orderNotification{})
 
-		// Then — the wait settles immediately with the sentinel.
+		// Then: the wait settles immediately with the sentinel.
 		mustErrorIs(t, err, errAssemblyFailed)
 	})
 
 	t.Run("reports errNilMediator on a nil receiver", func(t *testing.T) {
-		// Given — a nil *Proxy flowing where a Mediator is expected.
+		// Given: a nil *Proxy flowing where a Mediator is expected.
 		var prx *Proxy
 
 		// When
 		err := Publish(context.Background(), prx, orderNotification{})
 
-		// Then — the sentinel instead of a panic.
+		// Then: the sentinel instead of a panic.
 		mustErrorIs(t, err, errNilMediator)
 	})
 }
 
 func TestProxyConcurrentDispatch(t *testing.T) {
 	t.Run("the dispatch under the first Assemble proceeds once it lands", func(t *testing.T) {
-		// Given — four goroutines dispatching while the first assembly lands.
+		// Given: four goroutines dispatching while the first assembly lands.
 		prx := NewProxy()
 
 		var wg sync.WaitGroup
@@ -1340,7 +1340,7 @@ func TestProxyConcurrentDispatch(t *testing.T) {
 			}()
 		}
 
-		// When — the single assembly lands under the load.
+		// When: the single assembly lands under the load.
 		_, err := prx.Assemble(
 			WithRequestFunc(
 				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
@@ -1351,7 +1351,7 @@ func TestProxyConcurrentDispatch(t *testing.T) {
 
 		wg.Wait()
 
-		// Then — the dispatches saw the assembly.
+		// Then: the dispatches saw the assembly.
 		answer, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
 		mustNoError(t, err)
 		mustEqual(t, "pong", answer)
@@ -1360,7 +1360,7 @@ func TestProxyConcurrentDispatch(t *testing.T) {
 
 func TestWithError(t *testing.T) {
 	t.Run("a nil error is a no-op", func(t *testing.T) {
-		// Given — an error option carrying nothing.
+		// Given: an error option carrying nothing.
 
 		// When
 		mtr, err := New(
@@ -1369,7 +1369,7 @@ func TestWithError(t *testing.T) {
 				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
 		)
 
-		// Then — the assembly succeeds; the paired option applied.
+		// Then: the assembly succeeds; the paired option applied.
 		mustNoError(t, err)
 
 		answer, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
@@ -1378,7 +1378,7 @@ func TestWithError(t *testing.T) {
 	})
 
 	t.Run("fails the assembly with the carried error", func(t *testing.T) {
-		// Given — an option carrying nothing but an error.
+		// Given: an option carrying nothing but an error.
 		errBoom := errors.New("boom")
 
 		// When
@@ -1388,7 +1388,7 @@ func TestWithError(t *testing.T) {
 				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
 		)
 
-		// Then — the assembly fails with the place the option was created at;
+		// Then: the assembly fails with the place the option was created at;
 		// the paired option never applied.
 		mustErrorIs(t, err, errBoom)
 		mustContains(t, err.Error(), "WithError created at")
@@ -1397,14 +1397,14 @@ func TestWithError(t *testing.T) {
 
 func TestWithOrError(t *testing.T) {
 	t.Run("passes the option through when err is nil", func(t *testing.T) {
-		// Given — a single option as a one-element group, paired with a nil error.
+		// Given: a single option as a one-element group, paired with a nil error.
 		option := WithRequestFunc(
 			func(context.Context, pingRequest) (string, error) { return "pong", nil })
 
 		// When
 		mtr, err := New(WithOrError([]Option{option}, nil))
 
-		// Then — the option applied as-is.
+		// Then: the option applied as-is.
 		mustNoError(t, err)
 
 		answer, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
@@ -1413,7 +1413,7 @@ func TestWithOrError(t *testing.T) {
 	})
 
 	t.Run("fails the assembly when err is not nil", func(t *testing.T) {
-		// Given — an option paired with a non-nil error.
+		// Given: an option paired with a non-nil error.
 		option := WithRequestFunc(
 			func(context.Context, pingRequest) (string, error) { return "pong", nil })
 		errBoom := errors.New("boom")
@@ -1421,7 +1421,7 @@ func TestWithOrError(t *testing.T) {
 		// When
 		mtr, err := New(WithOrError([]Option{option}, errBoom))
 
-		// Then — the assembly fails with the place WithOrError was called at;
+		// Then: the assembly fails with the place WithOrError was called at;
 		// the option never applied.
 		mustErrorIs(t, err, errBoom)
 		mustContains(t, err.Error(), "WithOrError created at")
@@ -1429,7 +1429,7 @@ func TestWithOrError(t *testing.T) {
 	})
 
 	t.Run("applies a group of options", func(t *testing.T) {
-		// Given — two options as one slice paired with a nil error.
+		// Given: two options as one slice paired with a nil error.
 		options := []Option{
 			WithRequestFunc(
 				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
@@ -1440,7 +1440,7 @@ func TestWithOrError(t *testing.T) {
 		// When
 		mtr, err := New(WithOrError(options, nil))
 
-		// Then — every option of the group applied.
+		// Then: every option of the group applied.
 		mustNoError(t, err)
 
 		answer, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
@@ -1450,7 +1450,7 @@ func TestWithOrError(t *testing.T) {
 	})
 
 	t.Run("registers a middleware", func(t *testing.T) {
-		// Given — a middleware paired with a nil error.
+		// Given: a middleware paired with a nil error.
 		var calls int
 
 		mw := func(ctx context.Context, notification any, next Next) error {
@@ -1466,14 +1466,14 @@ func TestWithOrError(t *testing.T) {
 				func(context.Context, orderNotification) error { return nil }),
 		)
 
-		// Then — the middleware wraps the delivery.
+		// Then: the middleware wraps the delivery.
 		mustNoError(t, err)
 		mustNoError(t, Publish(context.Background(), mtr, orderNotification{}))
 		mustEqual(t, 1, calls)
 	})
 
 	t.Run("registers a send decorator", func(t *testing.T) {
-		// Given — a send decorator paired with a nil error.
+		// Given: a send decorator paired with a nil error.
 		var calls int
 
 		dec := func(next Sender) Sender {
@@ -1491,7 +1491,7 @@ func TestWithOrError(t *testing.T) {
 				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
 		)
 
-		// Then — the decorator wraps the dispatch.
+		// Then: the decorator wraps the dispatch.
 		mustNoError(t, err)
 
 		_, err = Send[pingRequest, string](context.Background(), mtr, pingRequest{})
@@ -1515,7 +1515,7 @@ func TestWithOrError(t *testing.T) {
 	})
 
 	t.Run("registers a publish decorator", func(t *testing.T) {
-		// Given — a publish decorator paired with a nil error.
+		// Given: a publish decorator paired with a nil error.
 		var calls int
 
 		dec := func(next Publisher) Publisher {
@@ -1533,7 +1533,7 @@ func TestWithOrError(t *testing.T) {
 				func(context.Context, orderNotification) error { return nil }),
 		)
 
-		// Then — the decorator wraps the publication.
+		// Then: the decorator wraps the publication.
 		mustNoError(t, err)
 		mustNoError(t, Publish(context.Background(), mtr, orderNotification{}))
 		mustEqual(t, 1, calls)
@@ -1549,14 +1549,14 @@ func (f publisherFunc) Publish(ctx context.Context, notifications ...any) error 
 
 func TestWithRequestHandlerOrError(t *testing.T) {
 	t.Run("registers the handler when err is nil", func(t *testing.T) {
-		// Given — a handler function paired with a nil error.
+		// Given: a handler function paired with a nil error.
 		fn := RequestHandlerFunc[pingRequest, string](
 			func(context.Context, pingRequest) (string, error) { return "pong", nil })
 
 		// When
 		mtr, err := New(WithRequestHandlerOrError(fn, nil))
 
-		// Then — the Func form registered: it implements RequestHandler.
+		// Then: the Func form registered: it implements RequestHandler.
 		mustNoError(t, err)
 
 		answer, err := Send[pingRequest, string](context.Background(), mtr, pingRequest{})
@@ -1565,14 +1565,14 @@ func TestWithRequestHandlerOrError(t *testing.T) {
 	})
 
 	t.Run("fails the assembly when err is not nil", func(t *testing.T) {
-		// Given — a handler paired with a non-nil error.
+		// Given: a handler paired with a non-nil error.
 		handler := &stubPingHandler{res: "pong"}
 		errBoom := errors.New("boom")
 
 		// When
 		mtr, err := New(WithRequestHandlerOrError[pingRequest, string](handler, errBoom))
 
-		// Then — the assembly fails with the place the option was created at.
+		// Then: the assembly fails with the place the option was created at.
 		mustErrorIs(t, err, errBoom)
 		mustContains(t, err.Error(), "WithRequestHandlerOrError created at")
 		mustNil(t, mtr)
@@ -1596,27 +1596,27 @@ func TestWithRequestHandlerOrError(t *testing.T) {
 
 func TestWithNotificationHandlerOrError(t *testing.T) {
 	t.Run("registers the handler when err is nil", func(t *testing.T) {
-		// Given — a handler function paired with a nil error.
+		// Given: a handler function paired with a nil error.
 		fn := NotificationHandlerFunc[orderNotification](
 			func(context.Context, orderNotification) error { return nil })
 
 		// When
 		mtr, err := New(WithNotificationHandlerOrError(fn, nil))
 
-		// Then — the Func form registered.
+		// Then: the Func form registered.
 		mustNoError(t, err)
 		mustNoError(t, Publish(context.Background(), mtr, orderNotification{}))
 	})
 
 	t.Run("fails the assembly when err is not nil", func(t *testing.T) {
-		// Given — a handler paired with a non-nil error.
+		// Given: a handler paired with a non-nil error.
 		handler := &stubNotificationHandler{}
 		errBoom := errors.New("boom")
 
 		// When
 		mtr, err := New(WithNotificationHandlerOrError[orderNotification](handler, errBoom))
 
-		// Then — the assembly fails with the place the option was created at.
+		// Then: the assembly fails with the place the option was created at.
 		mustErrorIs(t, err, errBoom)
 		mustContains(t, err.Error(), "WithNotificationHandlerOrError created at")
 		mustNil(t, mtr)
@@ -1640,10 +1640,10 @@ func TestWithNotificationHandlerOrError(t *testing.T) {
 
 func TestWithRequestFuncOrError(t *testing.T) {
 	t.Run("registers the function when err is nil", func(t *testing.T) {
-		// Given — a handler function paired with a nil error.
+		// Given: a handler function paired with a nil error.
 		fn := func(context.Context, pingRequest) (string, error) { return "pong", nil }
 
-		// When — both type parameters are inferred from the signature.
+		// When: both type parameters are inferred from the signature.
 		mtr, err := New(WithRequestFuncOrError(fn, nil))
 
 		// Then
@@ -1655,7 +1655,7 @@ func TestWithRequestFuncOrError(t *testing.T) {
 	})
 
 	t.Run("fails the assembly when err is not nil", func(t *testing.T) {
-		// Given — a handler function paired with a non-nil error.
+		// Given: a handler function paired with a non-nil error.
 		errBoom := errors.New("boom")
 
 		// When
@@ -1663,7 +1663,7 @@ func TestWithRequestFuncOrError(t *testing.T) {
 			func(context.Context, pingRequest) (string, error) { return "pong", nil },
 			errBoom))
 
-		// Then — the assembly fails with the place the option was created at.
+		// Then: the assembly fails with the place the option was created at.
 		mustErrorIs(t, err, errBoom)
 		mustContains(t, err.Error(), "WithRequestFuncOrError created at")
 		mustNil(t, mtr)
@@ -1687,10 +1687,10 @@ func TestWithRequestFuncOrError(t *testing.T) {
 
 func TestWithNotificationFuncOrError(t *testing.T) {
 	t.Run("registers the function when err is nil", func(t *testing.T) {
-		// Given — a handler function paired with a nil error.
+		// Given: a handler function paired with a nil error.
 		fn := func(context.Context, orderNotification) error { return nil }
 
-		// When — the type parameter is inferred from the signature.
+		// When: the type parameter is inferred from the signature.
 		mtr, err := New(WithNotificationFuncOrError(fn, nil))
 
 		// Then
@@ -1699,7 +1699,7 @@ func TestWithNotificationFuncOrError(t *testing.T) {
 	})
 
 	t.Run("fails the assembly when err is not nil", func(t *testing.T) {
-		// Given — a handler function paired with a non-nil error.
+		// Given: a handler function paired with a non-nil error.
 		errBoom := errors.New("boom")
 
 		// When
@@ -1707,7 +1707,7 @@ func TestWithNotificationFuncOrError(t *testing.T) {
 			func(context.Context, orderNotification) error { return nil },
 			errBoom))
 
-		// Then — the assembly fails with the place the option was created at.
+		// Then: the assembly fails with the place the option was created at.
 		mustErrorIs(t, err, errBoom)
 		mustContains(t, err.Error(), "WithNotificationFuncOrError created at")
 		mustNil(t, mtr)

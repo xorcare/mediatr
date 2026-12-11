@@ -87,17 +87,17 @@ func refuse(t *testing.T, logs *capture, msg string) {
 
 func TestSendDecorator(t *testing.T) {
 	t.Run("logs the start at Debug and the completion at Info", func(t *testing.T) {
-		// Given — a capturing logger and a mediator with the logging option.
+		// Given: a capturing logger and a mediator with the logging option.
 		logs := &capture{minimum: slog.LevelDebug}
 		mtr := wire(logs,
 			func(context.Context, pingRequest) (string, error) { return "pong", nil })
 
-		// When — one request dispatch through the decorator.
+		// When: one request dispatch through the decorator.
 		answer, err := mediatr.Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 		mustNoError(t, err)
 		mustEqual(t, "pong", answer)
 
-		// Then — two events: the start at Debug, the completion at Info;
+		// Then: two events: the start at Debug, the completion at Info;
 		// both carry the request type, the completion also the duration,
 		// and no error, because the dispatch succeeded.
 		started := fetch(t, logs, msgRequestStarted)
@@ -114,17 +114,17 @@ func TestSendDecorator(t *testing.T) {
 	})
 
 	t.Run("carries an error in the err field of the completion", func(t *testing.T) {
-		// Given — a handler always failing.
+		// Given: a handler always failing.
 		errBoom := errors.New("boom")
 		logs := &capture{minimum: slog.LevelDebug}
 		mtr := wire(logs,
 			func(context.Context, pingRequest) (string, error) { return "", errBoom })
 
-		// When — the dispatch through the failing handler.
+		// When: the dispatch through the failing handler.
 		_, err := mediatr.Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 		mustErrorIs(t, err, errBoom)
 
-		// Then — the same Info completion event, with the error in the context;
+		// Then: the same Info completion event, with the error in the context;
 		// no separate failure event, because the failure has no level of its own.
 		finished := fetch(t, logs, msgRequestFinished)
 		mustEqual(t, slog.LevelInfo, finished.Level)
@@ -133,16 +133,16 @@ func TestSendDecorator(t *testing.T) {
 	})
 
 	t.Run("logs a failed lookup as a failed request", func(t *testing.T) {
-		// Given — no handler for the request type.
+		// Given: no handler for the request type.
 		logs := &capture{minimum: slog.LevelDebug}
 		mtr := wire(logs,
 			func(context.Context, pingRequest) (string, error) { return "pong", nil })
 
-		// When — a request with no registered handler.
+		// When: a request with no registered handler.
 		_, err := mediatr.Send[orderPlaced, any](context.Background(), mtr, orderPlaced{})
 		mustError(t, err)
 
-		// Then — the whole invocation is logged: the start and the completion
+		// Then: the whole invocation is logged: the start and the completion
 		// with the lookup error in the err field.
 		fetch(t, logs, msgRequestStarted)
 
@@ -153,7 +153,7 @@ func TestSendDecorator(t *testing.T) {
 
 func TestPublishAndDelivery(t *testing.T) {
 	t.Run("logs the publication and every delivery at Debug", func(t *testing.T) {
-		// Given — two subscribers of one type.
+		// Given: two subscribers of one type.
 		logs := &capture{minimum: slog.LevelDebug}
 		logger := slog.New(logs)
 
@@ -167,7 +167,7 @@ func TestPublishAndDelivery(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — one call with two notifications.
+		// When: one call with two notifications.
 		err = mediatr.Publish(
 			context.Background(),
 			mtr,
@@ -176,7 +176,7 @@ func TestPublishAndDelivery(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// Then — one Debug pair for the publication, a Debug pair per delivery
+		// Then: one Debug pair for the publication, a Debug pair per delivery
 		// (two subscribers x two notifications); each delivery carries the
 		// notification type.
 		mustEqual(t, 1, len(logs.byMessage(msgPublishStarted)))
@@ -195,7 +195,7 @@ func TestPublishAndDelivery(t *testing.T) {
 	})
 
 	t.Run("carries a delivery error in the err field", func(t *testing.T) {
-		// Given — a subscriber always failing.
+		// Given: a subscriber always failing.
 		logs := &capture{minimum: slog.LevelDebug}
 		logger := slog.New(logs)
 		errBoom := errors.New("boom")
@@ -210,7 +210,7 @@ func TestPublishAndDelivery(t *testing.T) {
 		// When
 		err = mediatr.Publish(context.Background(), mtr, orderPlaced{OrderID: 7})
 
-		// Then — the error rides the completion events of both layers, the
+		// Then: the error rides the completion events of both layers, the
 		// delivery and the publication.
 		mustErrorIs(t, err, errBoom)
 
@@ -226,7 +226,7 @@ func TestPublishAndDelivery(t *testing.T) {
 
 func TestWith(t *testing.T) {
 	t.Run("fails the assembly on a nil logger", func(t *testing.T) {
-		// Given — no logger at all.
+		// Given: no logger at all.
 
 		// When
 		_, err := mediatr.New(
@@ -235,13 +235,13 @@ func TestWith(t *testing.T) {
 				func(context.Context, pingRequest) (string, error) { return "pong", nil }),
 		)
 
-		// Then — the failure surfaces from New, paired through WithOrError.
+		// Then: the failure surfaces from New, paired through WithOrError.
 		mustError(t, err)
 		mustContains(t, err.Error(), "medslog: nil logger")
 	})
 
 	t.Run("registers all three wrappers with one option", func(t *testing.T) {
-		// Given — one option covering both directions.
+		// Given: one option covering both directions.
 		logs := &capture{minimum: slog.LevelDebug}
 		logger := slog.New(logs)
 
@@ -260,7 +260,7 @@ func TestWith(t *testing.T) {
 		err = mediatr.Publish(context.Background(), mtr, orderPlaced{OrderID: 7})
 		mustNoError(t, err)
 
-		// Then — the request completion at Info; the request start and the
+		// Then: the request completion at Info; the request start and the
 		// publication and the delivery events at Debug.
 		mustEqual(t, slog.LevelDebug, logs.byMessage(msgRequestStarted)[0].Level)
 		mustEqual(t, slog.LevelInfo, logs.byMessage(msgRequestFinished)[0].Level)
@@ -269,7 +269,7 @@ func TestWith(t *testing.T) {
 	})
 
 	t.Run("an info logger installs only the send decorator", func(t *testing.T) {
-		// Given — a logger whose level drops every Debug event of the wrappers.
+		// Given: a logger whose level drops every Debug event of the wrappers.
 		logs := &capture{minimum: slog.LevelInfo}
 		logger := slog.New(logs)
 
@@ -283,14 +283,14 @@ func TestWith(t *testing.T) {
 		)
 		mustNoError(t, err)
 
-		// When — both directions are dispatched through the wrappers that
+		// When: both directions are dispatched through the wrappers that
 		// survived the level sampling.
 		answer, err := mediatr.Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 		mustNoError(t, err)
 		err = mediatr.Publish(context.Background(), mtr, orderPlaced{OrderID: 7})
 		mustNoError(t, err)
 
-		// Then — the handlers ran and the send completion made it at Info
+		// Then: the handlers ran and the send completion made it at Info
 		// (the Debug start was dropped by the logger); the pure-Debug
 		// wrappers were not installed at all.
 		mustEqual(t, "pong", answer)
@@ -302,7 +302,7 @@ func TestWith(t *testing.T) {
 	})
 
 	t.Run("an error logger installs no wrappers", func(t *testing.T) {
-		// Given — a logger that drops everything below Error.
+		// Given: a logger that drops everything below Error.
 		logs := &capture{minimum: slog.LevelError}
 		logger := slog.New(logs)
 
@@ -316,7 +316,7 @@ func TestWith(t *testing.T) {
 		// When
 		answer, err := mediatr.Send[pingRequest, string](context.Background(), mtr, pingRequest{})
 
-		// Then — the dispatch succeeds with zero records: neither wrapper
+		// Then: the dispatch succeeds with zero records: neither wrapper
 		// survives the level sampling at Error.
 		mustNoError(t, err)
 		mustEqual(t, "pong", answer)
