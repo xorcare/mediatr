@@ -252,7 +252,7 @@ func New(opts ...Option) (Mediator, error) {
 // assemble applies the options to the mediator: it fills the handler maps, installs
 // the pipelines, and wraps the send and publish decorators around the corresponding
 // directions. It is the single assembly path shared by New and Proxy.Assemble.
-func (med *mediator) assemble(opts []Option) (Mediator, error) {
+func (mtr *mediator) assemble(opts []Option) (Mediator, error) {
 	var o options
 
 	for _, opt := range opts {
@@ -261,11 +261,11 @@ func (med *mediator) assemble(opts []Option) (Mediator, error) {
 		}
 	}
 
-	med.requestHandlers = make(
+	mtr.requestHandlers = make(
 		map[reflect.Type]erasedRequestHandler,
 		len(o.requests),
 	)
-	med.notificationHandlers = make(
+	mtr.notificationHandlers = make(
 		map[reflect.Type][]erasedNotificationHandler,
 		len(o.notifications),
 	)
@@ -284,12 +284,12 @@ func (med *mediator) assemble(opts []Option) (Mediator, error) {
 		}
 
 		firstSites[reg.key] = reg.site
-		med.requestHandlers[reg.key] = reg.handler
+		mtr.requestHandlers[reg.key] = reg.handler
 	}
 
 	for _, reg := range o.notifications {
-		med.notificationHandlers[reg.key] = append(
-			med.notificationHandlers[reg.key],
+		mtr.notificationHandlers[reg.key] = append(
+			mtr.notificationHandlers[reg.key],
 			wrapMiddlewarePipeline(reg.handler, o.middlewares),
 		)
 	}
@@ -297,7 +297,7 @@ func (med *mediator) assemble(opts []Option) (Mediator, error) {
 	// Decorators wrap the assembled directions; the first registered one is the
 	// outermost, so we wrap from the end. A wrapper returning nil is a programmer
 	// error.
-	var send Sender = med
+	var send Sender = mtr
 
 	for _, v := range slices.Backward(o.sendDecorators) {
 		send = v(send)
@@ -307,7 +307,7 @@ func (med *mediator) assemble(opts []Option) (Mediator, error) {
 		}
 	}
 
-	var publish Publisher = med
+	var publish Publisher = mtr
 
 	for _, v := range slices.Backward(o.publishDecorators) {
 		publish = v(publish)
@@ -318,7 +318,7 @@ func (med *mediator) assemble(opts []Option) (Mediator, error) {
 	}
 
 	if len(o.sendDecorators) == 0 && len(o.publishDecorators) == 0 {
-		return med, nil
+		return mtr, nil
 	}
 
 	return decoratedMediator{send: send, publish: publish}, nil
@@ -398,8 +398,8 @@ func NewProxy() *Proxy {
 // their own
 // call — and a failed invocation consumes the attempt, so a retry requires a new
 // proxy.
-func (p *Proxy) Assemble(opts ...Option) (Mediator, error) {
-	if p == nil {
+func (prx *Proxy) Assemble(opts ...Option) (Mediator, error) {
+	if prx == nil {
 		return nil, errNilMediator
 	}
 
@@ -410,16 +410,16 @@ func (p *Proxy) Assemble(opts ...Option) (Mediator, error) {
 		err     = errAlreadyAssembled
 	)
 
-	p.once.Do(func() {
-		med := &mediator{}
+	prx.once.Do(func() {
+		mtr := &mediator{}
 
-		wrapped, err = med.assemble(opts)
+		wrapped, err = mtr.assemble(opts)
 		if err == nil {
-			p.inner.Store(&dispatchTarget{mediator: wrapped})
-			close(p.ready)
+			prx.inner.Store(&dispatchTarget{mediator: wrapped})
+			close(prx.ready)
 		} else {
-			p.failErr = err
-			close(p.fail)
+			prx.failErr = err
+			close(prx.fail)
 		}
 	})
 
@@ -433,12 +433,12 @@ func (p *Proxy) Assemble(opts ...Option) (Mediator, error) {
 // Send is the implementation of the Mediator method of the same name: the dispatch
 // waits for the assembly and then forwards to it. A typed-nil proxy reports
 // the nil mediator error; a cancelled context unblocks the wait with its error.
-func (p *Proxy) Send(ctx context.Context, request any) (any, error) {
-	if p == nil {
+func (prx *Proxy) Send(ctx context.Context, request any) (any, error) {
+	if prx == nil {
 		return nil, errNilMediator
 	}
 
-	target, err := p.await(ctx)
+	target, err := prx.await(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("mediatr: send %T: %w", request, err)
 	}
@@ -449,12 +449,12 @@ func (p *Proxy) Send(ctx context.Context, request any) (any, error) {
 // Publish is the implementation of the Mediator method of the same name: the dispatch
 // waits for the assembly and then forwards to it. A typed-nil proxy reports
 // the nil mediator error; a cancelled context unblocks the wait with its error.
-func (p *Proxy) Publish(ctx context.Context, notifications ...any) error {
-	if p == nil {
+func (prx *Proxy) Publish(ctx context.Context, notifications ...any) error {
+	if prx == nil {
 		return errNilMediator
 	}
 
-	target, err := p.await(ctx)
+	target, err := prx.await(ctx)
 	if err != nil {
 		return fmt.Errorf("mediatr: publish: %w", err)
 	}
@@ -466,28 +466,28 @@ func (p *Proxy) Publish(ctx context.Context, notifications ...any) error {
 // dispatch target. A successful assembly closes the ready channel, a failed one
 // closes fail — after that the fast path is a plain atomic load. A cancelled
 // context unblocks the wait.
-func (p *Proxy) await(ctx context.Context) (*dispatchTarget, error) {
-	if cur := p.inner.Load(); cur != nil {
+func (prx *Proxy) await(ctx context.Context) (*dispatchTarget, error) {
+	if cur := prx.inner.Load(); cur != nil {
 		return cur, nil
 	}
 
 	select {
-	case <-p.ready:
-		return p.inner.Load(), nil
-	case <-p.fail:
-		return nil, fmt.Errorf("%w: %w", errAssemblyFailed, p.failErr)
+	case <-prx.ready:
+		return prx.inner.Load(), nil
+	case <-prx.fail:
+		return nil, fmt.Errorf("%w: %w", errAssemblyFailed, prx.failErr)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
 }
 
 // Send is the implementation of the Mediator method of the same name.
-func (med *mediator) Send(ctx context.Context, request any) (any, error) {
+func (mtr *mediator) Send(ctx context.Context, request any) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("mediatr: send %T: %w", request, err)
 	}
 
-	handler, ok := med.requestHandlers[reflect.TypeOf(request)]
+	handler, ok := mtr.requestHandlers[reflect.TypeOf(request)]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", errHandlerNotFound, reflect.TypeOf(request))
 	}
@@ -496,7 +496,7 @@ func (med *mediator) Send(ctx context.Context, request any) (any, error) {
 }
 
 // Publish is the implementation of the Mediator method of the same name.
-func (med *mediator) Publish(ctx context.Context, notifications ...any) error {
+func (mtr *mediator) Publish(ctx context.Context, notifications ...any) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("mediatr: publish: %w", err)
 	}
@@ -506,7 +506,7 @@ func (med *mediator) Publish(ctx context.Context, notifications ...any) error {
 			continue
 		}
 
-		handlers, ok := med.notificationHandlers[reflect.TypeOf(notification)]
+		handlers, ok := mtr.notificationHandlers[reflect.TypeOf(notification)]
 		if !ok {
 			// A notification does not have to have subscribers: publishing without
 			// handlers is a no-op.
