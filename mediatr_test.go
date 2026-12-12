@@ -459,6 +459,41 @@ func TestMediator_Publish(t *testing.T) {
 		mustErrorIs(t, err, errBoom)
 	})
 
+	t.Run("returns the context error on a cancelled context", func(t *testing.T) {
+		// Given: a subscriber and an already cancelled context.
+		subscriber := &stubNotificationHandler{}
+
+		mtr, err := New(WithNotificationHandler(subscriber))
+		mustNoError(t, err)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		// When: the publication on the cancelled context.
+		err = mtr.Publish(ctx, orderNotification{OrderID: 1})
+
+		// Then: the publish error wraps the context error, the subscriber
+		// stays silent.
+		mustErrorIs(t, err, context.Canceled)
+		mustEmpty(t, subscriber.calls)
+	})
+
+	t.Run("skips nil notifications", func(t *testing.T) {
+		// Given: a subscriber expecting typed notifications only.
+		created := &stubNotificationHandler{}
+
+		mtr, err := New(WithNotificationHandler(created))
+		mustNoError(t, err)
+
+		// When: a nil notification travels beside a typed one.
+		err = Publish[any](context.Background(), mtr,
+			nil, orderNotification{OrderID: 7})
+
+		// Then: the nil entry is skipped, the typed one is delivered.
+		mustNoError(t, err)
+		mustEqual(t, []orderNotification{{OrderID: 7}}, created.calls)
+	})
+
 	t.Run("dispatches runtime-typed events through the Publish method", func(t *testing.T) {
 		// Given
 		created := &stubNotificationHandler{name: "created"}
