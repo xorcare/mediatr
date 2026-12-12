@@ -1329,8 +1329,12 @@ func TestProxy_Publish(t *testing.T) {
 		// When: the ctx is live, but the wiring already broke.
 		err = Publish(context.Background(), prx, orderNotification{})
 
-		// Then: the wait settles immediately with the sentinel.
+		// Then: the wait settles immediately with the sentinel wrapping the
+		// cause: both errors are discoverable through errors.Is, and the
+		// option error carries the creation site.
 		mustErrorIs(t, err, errAssemblyFailed)
+		mustErrorIs(t, err, errNilHandler)
+		mustContains(t, err.Error(), "WithRequestFunc created at")
 	})
 
 	t.Run("reports errNilMediator on a nil receiver", func(t *testing.T) {
