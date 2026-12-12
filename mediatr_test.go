@@ -671,9 +671,9 @@ func TestMediator_Nil(t *testing.T) {
 		_, errSend := Send[pingRequest, string](context.Background(), nil, pingRequest{})
 		errPublish := Publish[orderNotification](context.Background(), nil, orderNotification{})
 
-		// Then: both report the sentinel.
-		mustErrorIs(t, errSend, errNilMediator)
-		mustErrorIs(t, errPublish, errNilMediator)
+		// Then: both name the exact nil kind.
+		mustContains(t, errSend.Error(), "nil sender")
+		mustContains(t, errPublish.Error(), "nil publisher")
 	})
 }
 
@@ -1191,7 +1191,7 @@ func TestProxy_Assemble(t *testing.T) {
 		mustEqual(t, int64(workers-1), rejections.Load())
 	})
 
-	t.Run("reports errNilMediator on a nil receiver", func(t *testing.T) {
+	t.Run("reports the nil proxy error on a nil receiver", func(t *testing.T) {
 		// Given: a nil *Proxy.
 		var prx *Proxy
 
@@ -1199,8 +1199,8 @@ func TestProxy_Assemble(t *testing.T) {
 		_, err := prx.Assemble(WithRequestFunc(
 			func(context.Context, pingRequest) (string, error) { return "pong", nil }))
 
-		// Then: the sentinel instead of a panic.
-		mustErrorIs(t, err, errNilMediator)
+		// Then: the error instead of a panic.
+		mustContains(t, err.Error(), "nil proxy")
 	})
 }
 
@@ -1289,15 +1289,15 @@ func TestProxy_Send(t *testing.T) {
 		mustEqual(t, "pong", answer)
 	})
 
-	t.Run("reports errNilMediator on a nil receiver", func(t *testing.T) {
+	t.Run("reports the nil proxy error on a nil receiver", func(t *testing.T) {
 		// Given: a nil *Proxy flowing where a Mediator is expected.
 		var prx *Proxy
 
 		// When
 		_, err := Send[pingRequest, string](context.Background(), prx, pingRequest{})
 
-		// Then: the sentinel instead of a panic.
-		mustErrorIs(t, err, errNilMediator)
+		// Then: the error instead of a panic.
+		mustContains(t, err.Error(), "nil proxy")
 	})
 }
 
@@ -1366,15 +1366,15 @@ func TestProxy_Publish(t *testing.T) {
 		mustContains(t, err.Error(), "WithRequestFunc created at")
 	})
 
-	t.Run("reports errNilMediator on a nil receiver", func(t *testing.T) {
+	t.Run("reports the nil proxy error on a nil receiver", func(t *testing.T) {
 		// Given: a nil *Proxy flowing where a Mediator is expected.
 		var prx *Proxy
 
 		// When
 		err := Publish(context.Background(), prx, orderNotification{})
 
-		// Then: the sentinel instead of a panic.
-		mustErrorIs(t, err, errNilMediator)
+		// Then: the error instead of a panic.
+		mustContains(t, err.Error(), "nil proxy")
 	})
 }
 

@@ -105,9 +105,6 @@ var (
 	// registered.
 	errNilDecorator = errors.New("mediatr: nil decorator")
 
-	// errNilMediator is returned when the Mediator (interface) is nil.
-	errNilMediator = errors.New("mediatr: nil mediator")
-
 	// errAssemblyFailed is returned when a proxy whose single assembly failed is
 	// dispatched: the wait of every dispatch settles with it, wrapping the
 	// assembly error.
@@ -399,11 +396,11 @@ func NewProxy() *Proxy {
 // call — and a failed invocation consumes the attempt, so a retry requires a new
 // proxy.
 func (prx *Proxy) Assemble(opts ...Option) (Mediator, error) {
-	if prx == nil {
-		return nil, errNilMediator
-	}
-
 	created := newCallSite("Assemble")
+
+	if prx == nil {
+		return nil, created.at(errors.New("mediatr: nil proxy"))
+	}
 
 	var (
 		wrapped Mediator
@@ -435,7 +432,7 @@ func (prx *Proxy) Assemble(opts ...Option) (Mediator, error) {
 // the nil mediator error; a cancelled context unblocks the wait with its error.
 func (prx *Proxy) Send(ctx context.Context, request any) (any, error) {
 	if prx == nil {
-		return nil, errNilMediator
+		return nil, errors.New("mediatr: nil proxy")
 	}
 
 	target, err := prx.await(ctx)
@@ -451,7 +448,7 @@ func (prx *Proxy) Send(ctx context.Context, request any) (any, error) {
 // the nil mediator error; a cancelled context unblocks the wait with its error.
 func (prx *Proxy) Publish(ctx context.Context, notifications ...any) error {
 	if prx == nil {
-		return errNilMediator
+		return errors.New("mediatr: nil proxy")
 	}
 
 	target, err := prx.await(ctx)
@@ -535,7 +532,7 @@ func Send[TRequest, TResponse any](
 ) (TResponse, error) {
 	var zero TResponse
 	if sender == nil {
-		return zero, errNilMediator
+		return zero, errors.New("mediatr: nil sender")
 	}
 
 	result, err := sender.Send(ctx, request)
@@ -584,7 +581,7 @@ func Publish[TNotification any](
 	notification ...TNotification,
 ) error {
 	if publisher == nil {
-		return errNilMediator
+		return errors.New("mediatr: nil publisher")
 	}
 
 	if err := ctx.Err(); err != nil {
