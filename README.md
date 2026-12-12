@@ -102,6 +102,30 @@ type (see the package doc comment for details). Construction errors — a nil ha
 nil middleware, a nil decorator, a duplicate request type registration — are returned
 from `New`, before the first dispatched message.
 
+Every companion module plugs into the same assembly as one option — recovery, structured
+logging, metrics, and tracing side by side:
+
+```go
+mtr, err := mediatr.New(
+    mediatr.WithRequestFunc(handleCreateOrder),
+    mediatr.WithNotificationFunc(onOrderPlaced),
+
+    medrecover.With(),              // panics become *PanicError values
+    medslog.With(logger),           // slog: start and completion for every dispatch and delivery
+    medprometheus.With(registerer), // Prometheus: rate, errors, and duration per path
+    medotel.With(tracer),           // OpenTelemetry: one span per dispatch, call, and delivery
+)
+```
+
+Install them as any other Go module:
+
+```sh
+go get github.com/xorcare/mediatr/modules/medrecover@latest \
+       github.com/xorcare/mediatr/modules/medslog@latest \
+       github.com/xorcare/mediatr/modules/medprometheus@latest \
+       github.com/xorcare/mediatr/modules/medotel@latest
+```
+
 ## Handler with dependencies
 
 A handler struct is constructed with dependencies (by a DI container or plain assembly
