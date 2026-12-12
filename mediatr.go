@@ -499,10 +499,6 @@ func (mtr *mediator) Publish(ctx context.Context, notifications ...any) error {
 	}
 
 	for _, notification := range notifications {
-		if notification == nil {
-			continue
-		}
-
 		handlers, ok := mtr.notificationHandlers[reflect.TypeOf(notification)]
 		if !ok {
 			// A notification does not have to have subscribers: publishing without
