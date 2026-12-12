@@ -1606,6 +1606,29 @@ func TestWithOrError(t *testing.T) {
 		mustNoError(t, Publish(context.Background(), mtr, orderNotification{}))
 		mustEqual(t, 1, calls)
 	})
+
+	t.Run("registers a middleware", func(t *testing.T) {
+		// Given: a middleware defined as the named type.
+		var calls int
+
+		mw := Middleware(func(ctx context.Context, _ any, next Next) error {
+			calls++
+
+			return next(ctx)
+		})
+
+		// When
+		mtr, err := New(
+			WithOrError(mw, nil),
+			WithNotificationFunc(
+				func(context.Context, orderNotification) error { return nil }),
+		)
+
+		// Then: the middleware wraps the notification delivery.
+		mustNoError(t, err)
+		mustNoError(t, Publish(context.Background(), mtr, orderNotification{}))
+		mustEqual(t, 1, calls)
+	})
 }
 
 // publisherFunc adapts a function to the Publisher interface.
