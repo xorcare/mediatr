@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type pingRequest struct {
@@ -1207,27 +1208,40 @@ func TestProxy_Send(t *testing.T) {
 	t.Run("waits for the first Assemble", func(t *testing.T) {
 		// Given: a proxy with no assembly yet and a dispatch in flight.
 		prx := NewProxy()
-		ctx := context.Background()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
 
 		type result struct {
 			answer string
 			err    error
 		}
 
-		done := make(chan result)
+		done := make(chan result, 2)
+		started := make(chan struct{})
 
+		// The dispatch goroutine signals its start, then parks in the wait.
 		go func() {
+			close(started)
+
 			answer, err := Send[pingRequest, string](ctx, prx, pingRequest{})
 			done <- result{answer: answer, err: err}
 		}()
 
+		// The assembly waits for the signal, so it never lands before the
+		// dispatch goroutine is running.
+		go func() {
+			<-started
+
+			_, err := prx.Assemble(WithRequestFunc(
+				func(context.Context, pingRequest) (string, error) { return "pong", nil }))
+			mustNoError(t, err)
+		}()
+
 		// When: the assembly lands while the dispatch is waiting.
-		_, err := prx.Assemble(WithRequestFunc(
-			func(context.Context, pingRequest) (string, error) { return "pong", nil }))
-		mustNoError(t, err)
+		got := <-done
 
 		// Then: the waiting dispatch proceeds with the fresh assembly.
-		got := <-done
 		mustNoError(t, got.err)
 		mustEqual(t, "pong", got.answer)
 	})
@@ -1291,20 +1305,35 @@ func TestProxy_Publish(t *testing.T) {
 	t.Run("waits for the first Assemble", func(t *testing.T) {
 		// Given: a proxy with no assembly yet and a publish in flight.
 		prx := NewProxy()
-		ctx := context.Background()
-		done := make(chan error)
 
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+
+		done := make(chan error, 2)
+		started := make(chan struct{})
+
+		// The dispatch goroutine signals its start, then parks in the wait.
 		go func() {
+			close(started)
+
 			done <- Publish(ctx, prx, orderNotification{})
 		}()
 
-		// When
-		_, err := prx.Assemble(WithNotificationFunc(
-			func(context.Context, orderNotification) error { return nil }))
-		mustNoError(t, err)
+		// The assembly waits for the signal, so it never lands before the
+		// dispatch goroutine is running.
+		go func() {
+			<-started
 
-		// Then
-		mustNoError(t, <-done)
+			_, err := prx.Assemble(WithNotificationFunc(
+				func(context.Context, orderNotification) error { return nil }))
+			mustNoError(t, err)
+		}()
+
+		// When: the publication waits for the assembly to land.
+		gotErr := <-done
+
+		// Then: the dispatch proceeds with the fresh assembly.
+		mustNoError(t, gotErr)
 	})
 
 	t.Run("reports the context error of a cancelled wait", func(t *testing.T) {
