@@ -83,18 +83,11 @@ import (
 	"sync/atomic"
 )
 
-// The sentinels are unexported on purpose: the library does not commit to a
-// public errors.Is surface yet. The in-package tests assert through the
-// identifiers; the callers observe the error values.
+// The nil sentinels are unexported on purpose: the library does not commit to
+// a public errors.Is surface yet. They repeat across the With constructors —
+// one shared variable is cleaner than a dozen identical inlines. The callers
+// observe the error texts.
 var (
-	// errHandlerNotFound is returned when no handler is registered for a request
-	// type. Notifications without handlers are a no-op and never return this error.
-	errHandlerNotFound = errors.New("mediatr: handler not registered")
-
-	// errDuplicateHandler is returned when a handler is registered twice for the
-	// same request type.
-	errDuplicateHandler = errors.New("mediatr: handler already registered")
-
 	// errNilHandler is returned when a nil handler is registered.
 	errNilHandler = errors.New("mediatr: nil handler")
 
@@ -104,15 +97,6 @@ var (
 	// errNilDecorator is returned when a nil send or publish decorator is
 	// registered.
 	errNilDecorator = errors.New("mediatr: nil decorator")
-
-	// errAssemblyFailed is returned when a proxy whose single assembly failed is
-	// dispatched: the wait of every dispatch settles with it, wrapping the
-	// assembly error.
-	errAssemblyFailed = errors.New("mediatr: the proxy assembly failed")
-
-	// errAlreadyAssembled is returned when a proxy that has been assembled already
-	// is assembled again.
-	errAlreadyAssembled = errors.New("mediatr: mediator is already assembled")
 )
 
 type (
@@ -272,8 +256,8 @@ func (mtr *mediator) assemble(opts []Option) (Mediator, error) {
 	for _, reg := range o.requests {
 		if first, dup := firstSites[reg.key]; dup {
 			return nil, fmt.Errorf(
-				"%w: %s (first: %s created at %s:%d, duplicate: %s created at %s:%d)",
-				errDuplicateHandler,
+				"mediatr: handler already registered: %s "+
+					"(first: %s created at %s:%d, duplicate: %s created at %s:%d)",
 				reg.key,
 				first.name, first.file, first.line,
 				reg.site.name, reg.site.file, reg.site.line,
@@ -404,7 +388,7 @@ func (prx *Proxy) Assemble(opts ...Option) (Mediator, error) {
 
 	var (
 		wrapped Mediator
-		err     = errAlreadyAssembled
+		err     = errors.New("mediatr: mediator is already assembled")
 	)
 
 	prx.once.Do(func() {
@@ -472,7 +456,7 @@ func (prx *Proxy) await(ctx context.Context) (*dispatchTarget, error) {
 	case <-prx.ready:
 		return prx.inner.Load(), nil
 	case <-prx.fail:
-		return nil, fmt.Errorf("%w: %w", errAssemblyFailed, prx.failErr)
+		return nil, fmt.Errorf("%w: the proxy assembly failed", prx.failErr)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -486,7 +470,7 @@ func (mtr *mediator) Send(ctx context.Context, request any) (any, error) {
 
 	handler, ok := mtr.requestHandlers[reflect.TypeOf(request)]
 	if !ok {
-		return nil, fmt.Errorf("%w: %s", errHandlerNotFound, reflect.TypeOf(request))
+		return nil, fmt.Errorf("mediatr: handler not registered: %s", reflect.TypeOf(request))
 	}
 
 	return handler(ctx, request)
