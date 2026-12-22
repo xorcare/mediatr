@@ -3,7 +3,7 @@ module github.com/xorcare/mediatr/modules/medotel
 go 1.23
 
 require (
-	github.com/xorcare/mediatr v0.5.0
+	github.com/xorcare/mediatr v0.5.1
 	go.opentelemetry.io/otel v1.28.0
 	go.opentelemetry.io/otel/sdk v1.28.0
 	go.opentelemetry.io/otel/trace v1.28.0
